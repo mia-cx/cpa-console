@@ -1,4 +1,8 @@
 {
+	"sensitive_replacements": {
+		"literal_title": "Literal replacements",
+		"pattern_title": "Regular expression replacements"
+	},
 	"console": {
 		"find": "Search",
 		"access": "Access",

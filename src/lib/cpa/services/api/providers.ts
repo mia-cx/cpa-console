@@ -594,7 +594,8 @@ const findOpenAISource = (groups: Record<string, unknown>[], source?: ProviderSo
 
 // All group editor operations replace a family list, never an array index path. Bind the
 // write to the exact config bytes just read so even a change after snapshot matching is safe.
-const mutateProviderGroups = async (
+/** Replace one provider family against a fresh conditional snapshot. */
+export const mutateProviderGroups = async (
 	family: ProviderFamily,
 	change: (groups: Record<string, unknown>[]) => Record<string, unknown>[]
 ) => {

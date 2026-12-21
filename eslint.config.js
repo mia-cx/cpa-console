@@ -17,7 +17,6 @@ export default defineConfig(
 	svelte.configs.prettier,
 	{
 		languageOptions: {
-			parserOptions: { projectService: true },
 			globals: { ...globals.browser, ...globals.node }
 		},
 		rules: {
@@ -36,8 +35,7 @@ export default defineConfig(
 		}
 	},
 	{
-		// Override or add rule settings here, such as:
-		// 'svelte/button-has-type': 'error'
-		rules: {}
+		// Only external URLs and hash addresses are valid across CPA's three mount points.
+		rules: { 'svelte/no-navigation-without-resolve': 'off' }
 	}
 );

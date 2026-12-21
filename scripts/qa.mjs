@@ -1,0 +1,323 @@
+import { chromium } from 'playwright';
+import { stringify } from 'yaml';
+import fs from 'node:fs';
+const html = fs.readFileSync('dist/management.html', 'utf8');
+fs.mkdirSync('.qa.local', { recursive: true });
+const failures = [],
+	writes = [];
+const browser = await chromium.launch({
+	executablePath:
+		process.env.CHROMIUM || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+	args: ['--disable-dev-shm-usage']
+});
+try {
+	const p = await browser.newPage({ viewport: { width: 1366, height: 960 } });
+	p.setDefaultTimeout(3000);
+	const cd = await p.context().newCDPSession(p);
+	await cd.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+	p.on('pageerror', (e) => failures.push(e.message));
+	p.on('console', (m) => {
+		if (m.type() === 'error') console.log(m.text());
+	});
+	const config = {
+		server: { host: '127.0.0.1', port: 8317, 'server-id': 'eu-west' },
+		access: {
+			'api-keys': ['sk-example-1234'],
+			'key-policies': [
+				{
+					key: 'sk-example-1234',
+					name: 'Development',
+					models: ['gpt-*'],
+					providers: ['codex'],
+					quota: { codex: { '5h': 50 } }
+				}
+			]
+		},
+		routing: { strategy: 'round-robin', 'native-harness': { codex: ['openai'] } },
+		'api-keys': { claude: [{ name: 'Research', keys: [{ 'api-key': 'test-secret' }] }] }
+	};
+	const recent_requests = Array.from({ length: 20 }, (_, i) => ({
+		time: String(10 + Math.floor(i / 6)) + ':' + (i % 6) + '0',
+		success: Math.round(25 + 17 * Math.sin(i) + i * 2),
+		failed: i % 5
+	}));
+	const files = ['codex', 'claude', 'gemini', 'copilot'].map((type, i) => ({
+		type,
+		provider: type,
+		name: type + '-work.json',
+		email: 'team' + i + '@example.com',
+		auth_index: 'acct' + i,
+		success: 1240 - i * 235,
+		failed: 12 - i,
+		status: 'active',
+		recent_requests,
+		priority: 10 - i,
+		siwc_bind_supported: true
+	}));
+	const mocks = {
+		config: config,
+		'config.yaml': stringify(config),
+		credentials: { files },
+		models: { data: [{ id: 'gpt-5.4' }, { id: 'claude-sonnet' }] },
+		'observability/usage/api-keys': {
+			claude: { 'a|test-secret': { success: 368, failed: 2, recent_requests } }
+		}
+	};
+	const origin = 'http://localhost:8317';
+	const reset = new Date(Date.now() + 3600_000).toISOString();
+	const week = new Date(Date.now() + 172800_000).toISOString();
+	const menu = { path: '/example', menu: 'Request inspector' };
+	const plugin = {
+		id: 'inspector',
+		metadata: {
+			name: 'Inspector',
+			version: '1.2',
+			author: 'Example',
+			github_repository: 'example/inspector'
+		},
+		enabled: true,
+		effective_enabled: true,
+		config_fields: [{ name: 'Format', type: 'enum', enum_values: ['brief', 'full'] }],
+		menus: [menu]
+	};
+	Object.assign(mocks, {
+		'config/oauth/model-alias': { codex: [{ name: 'gpt-5.4', alias: 'reasoning', fork: true }] },
+		'config/oauth/excluded-models': { codex: ['gpt-legacy-*'] },
+		'credentials/models': { models: [{ id: 'gpt-5.4' }] },
+		'routing/model-definitions/claude': { models: [{ id: 'claude-sonnet' }] },
+		'key-quota': {
+			pools: {
+				codex: {
+					provider: 'codex',
+					cappable: true,
+					windows: {
+						'5h': { pool_utilization: 23, resets_at: reset },
+						weekly: { pool_utilization: 32, resets_at: week }
+					}
+				}
+			},
+			keys: [
+				{
+					name: 'Development',
+					key_masked: 'sk-…1234',
+					usage: { codex: { '5h': { consumed: 23, cap: 50 }, weekly: { consumed: 32, cap: null } } }
+				}
+			]
+		},
+		plugins: { plugins_enabled: true, plugins: [plugin] },
+		'plugins/store': {
+			plugins: [
+				{
+					id: 'inspector',
+					name: 'Inspector',
+					description: 'Browse recent requests by model.',
+					source_id: 'example',
+					source_name: 'Example',
+					repository: 'example/inspector',
+					install_type: 'github-release',
+					version: '1.4',
+					installed: true,
+					update_available: true
+				}
+			]
+		},
+		'observability/logs': {
+			lines: files.map(
+				(f, i) => '[2026-12-22 07:10:0' + i + '] [abcd1234] [info] 200 | 4ms | GET "/v1/models"'
+			)
+		},
+		'oauth/auth-url': { url: 'https://example.com/login', state: 'test-state' },
+		'oauth/status': { status: 'wait' }
+	});
+	await p.route('**/*', (r) => {
+		const url = new URL(r.request().url());
+		if (url.origin !== origin) {
+			failures.push('External URL ' + url.origin);
+			return r.abort();
+		}
+		const path = url.pathname.replace(/^\/(v8\/management\/|v1\/)?/, '');
+		if (['management.html', 'app', 'dashboard'].includes(path))
+			return r.fulfill({ contentType: 'text/html', body: html });
+		if (path === 'example')
+			return r.fulfill({
+				contentType: 'text/html',
+				body: '<body style="font:16px system-ui;color-scheme:light dark"><h2>Request inspector</h2>GET /v1/models · 200</body>'
+			});
+		if (!url.pathname.startsWith('/v')) failures.push('Unexpected asset ' + path);
+		if (url.pathname.startsWith('/v8/') && r.request().headers().authorization !== 'Bearer example')
+			return r.fulfill({ status: 401, json: { error: 'Bad key' } });
+		if (r.request().method() !== 'GET')
+			writes.push({ path, body: r.request().postData(), method: r.request().method() });
+		let body =
+			mocks[path] ??
+			(path.startsWith('config/') ? path.split('/').reduce((a, k) => a?.[k], mocks) : undefined) ??
+			{};
+		if (path === 'credentials/download')
+			body = {
+				type: url.searchParams.get('name').split('-')[0],
+				refresh_token: 'mock',
+				note: 'Work'
+			};
+		if (path === 'requests/api-call') {
+			const target = r.request().postDataJSON().url;
+			const q = target.includes('reset-credits')
+				? { credits: [], available_count: 0 }
+				: target.includes('wham')
+					? {
+							plan_type: 'pro',
+							rate_limit: {
+								primary_window: {
+									used_percent: 44,
+									reset_at: Date.parse(reset) / 1000,
+									limit_window_seconds: 18000
+								},
+								secondary_window: {
+									used_percent: 22,
+									reset_at: Date.parse(week) / 1000,
+									limit_window_seconds: 604800
+								}
+							}
+						}
+					: target.includes('anthropic')
+						? {
+								five_hour: { utilization: 28, resets_at: reset },
+								seven_day: { utilization: 67, resets_at: week }
+							}
+						: target.includes('copilot')
+							? { quota_snapshots: { premium_interactions: { percent_remaining: 34 } } }
+							: { data: [{ id: 'test-model' }] };
+			body = { status_code: 200, body: q };
+		}
+		return r.fulfill({
+			headers: { 'X-CPA-Version': 'v8.0.77', 'X-CPA-Support-Plugin': 'true', etag: '"fixture"' },
+			...(typeof body === 'string' ? { contentType: 'text/plain', body } : { json: body })
+		});
+	});
+	const routes = {
+		usage: '/',
+		keys: '/config?section=keys',
+		accounts: '/auth-files',
+		oauth: '/oauth',
+		quota: '/quota',
+		providers: '/ai-providers',
+		quick: '/quick-start',
+		advanced: '/config?section=advanced',
+		routing: '/routing',
+		aliases: '/auth-files/oauth-model-alias',
+		excluded: '/auth-files/oauth-excluded',
+		network: '/config?section=network',
+		streaming: '/config?section=streaming',
+		payload: '/config?section=payload',
+		logs: '/logs',
+		logging: '/config?section=logging',
+		common: '/config?section=common',
+		connectivity: '/config?section=connectivity',
+		extensions: '/config?section=extensions',
+		plugins: '/plugins',
+		store: '/plugins?view=store',
+		resource: '/plugin-pages/inspector/0',
+		system: '/system',
+		source: '/config?mode=source'
+	};
+	const go = async (path) => {
+		await p.goto(origin + '/app#' + path);
+		await p.waitForTimeout(100);
+	};
+	const click = async (text) => p.getByRole('button', { name: text, exact: true }).first().click();
+	for (const [size, width, height, theme] of [
+		['desktop', 1366, 960, 'Light'],
+		['phone', 390, 844, 'Dark']
+	]) {
+		await p.setViewportSize({ width, height });
+		await p.emulateMedia({ colorScheme: theme.toLowerCase(), reducedMotion: 'reduce' });
+		await p.goto(origin + '/management.html');
+		if (size === 'phone') {
+			await p.locator('header').waitFor();
+			await p.getByLabel('Theme').selectOption(theme);
+			await click('Log out');
+		}
+		const shot = async (name) => {
+			await p.waitForTimeout(60);
+			await p.evaluate(() => window.scrollTo(0, 0));
+			const info = await p.evaluate(() => ({
+				w: document.documentElement.scrollWidth,
+				title: document.querySelector('h1')?.innerText,
+				alerts: [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText),
+				unlabelled: [...document.querySelectorAll('input,textarea,select')]
+					.filter((e) => e.getClientRects().length && !e.labels?.length && !e.ariaLabel)
+					.map((e) => e.outerHTML.slice(0, 90))
+			}));
+			if (info.w > width || !info.title || info.alerts.length || info.unlabelled.length)
+				failures.push({ size, name, ...info });
+			await p.screenshot({ path: '.qa.local/' + size + '-' + name + '.png', fullPage: true });
+		};
+		await p.locator('input[type=password]').waitFor();
+		await shot('login');
+		await p.locator('input[type=password]').fill('invalid');
+		await click('Connect');
+		await p.locator('[role=alert]').waitFor();
+		await p.locator('input[type=password]').fill('example');
+		await p.getByRole('checkbox').check();
+		await click('Connect');
+		await p.locator('header').waitFor();
+		await p.getByLabel('Theme').selectOption(theme);
+		for (const mount of ['management.html', 'dashboard', 'app']) {
+			await p.goto(origin + '/' + mount + '#/config?section=keys');
+			await p.getByText('Edit policy', { exact: true }).waitFor();
+			await p.keyboard.press('Control+k');
+			await p
+				.getByLabel('Search pages and settings', { exact: true })
+				.last()
+				.fill('routing.native-harness');
+			await p.keyboard.press('Enter');
+			await p.locator('#harness[open]').waitFor();
+			if (new URL(p.url()).pathname !== '/' + mount) throw Error('Mount changed');
+		}
+		for (const [name, path] of Object.entries(routes)) {
+			await go(path);
+			if (name === 'quota') await p.locator('[data-slot=progress]').first().waitFor();
+			await shot(name);
+			if (name === 'keys') {
+				await click('Edit policy');
+				await p.locator('[data-slot=progress]').first().waitFor();
+				await shot('policy');
+				await click('Cancel');
+			}
+			if (name === 'accounts') {
+				await p.locator('summary').filter({ hasText: 'Manage account' }).first().click();
+				await click('Edit');
+				await p.getByText('Save account').waitFor();
+				await shot('credential');
+				await click('Cancel');
+			}
+			if (name === 'quota') {
+				await click('Calendar');
+				await shot('calendar');
+			}
+			if (name === 'oauth') {
+				await click('Sign in');
+				await shot('sign-in');
+				await click('Cancel');
+			}
+			if (name === 'providers') {
+				await click('Edit');
+				await shot('provider');
+				await click('Cancel');
+			}
+			if (name === 'routing') {
+				await p.locator('summary').filter({ hasText: 'Native harness' }).click();
+				await shot('harness');
+			}
+			if (name === 'plugins') {
+				await click('Edit');
+				await shot('plugin');
+				await click('Cancel');
+			}
+		}
+		console.log(size, 'complete');
+	}
+	console.log('QA issues', JSON.stringify(failures));
+	if (failures.length) process.exitCode = 1;
+} finally {
+	await browser.close();
+}

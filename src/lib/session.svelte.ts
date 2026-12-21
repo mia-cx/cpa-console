@@ -68,8 +68,9 @@ export async function connect(server: string, key: string, remember: boolean) {
 	session.busy = true;
 	session.error = '';
 	try {
-		const url = new URL(base);
+		const url = URL.parse(base);
 		if (
+			!url ||
 			!['http:', 'https:'].includes(url.protocol) ||
 			url.username ||
 			url.password ||

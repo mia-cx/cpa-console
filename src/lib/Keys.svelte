@@ -97,7 +97,7 @@
 			<button type="button" onclick={() => (draft = undefined)}>Cancel</button>
 		</div>
 		<div class="line">
-			<label class="flex-1">
+			<label class="min-w-44 flex-1">
 				Client key<input required type={show ? 'text' : 'password'} bind:value={draft.key} />
 			</label>
 			<button type="button" class="self-end" onclick={() => (show = !show)}>

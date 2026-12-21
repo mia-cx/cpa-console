@@ -159,7 +159,6 @@ export function providerSchema(family: string): Schema {
 	const shared: Record<string, Schema> = {
 		'base-url': 'text',
 		prefix: 'text',
-		disabled: 'boolean',
 		priority: 'number',
 		'disable-cooling': 'boolean',
 		'request-retry': 'number',
@@ -178,10 +177,12 @@ export function providerSchema(family: string): Schema {
 	const key: Record<string, Schema> = {
 		'api-key': 'secret',
 		'proxy-url': 'text',
-		weight: 'number',
-		disabled: 'boolean'
+		weight: 'number'
 	};
-	if (family !== 'openai-compatibility') Object.assign(key, shared);
+	if (family !== 'openai-compatibility') {
+		shared['proxy-url'] = 'text';
+		Object.assign(key, shared);
+	} else shared.disabled = 'boolean';
 	if (family === 'claude')
 		Object.assign(key, {
 			'native-tool-search': 'boolean',

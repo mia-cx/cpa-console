@@ -21,12 +21,16 @@
 		resolvePluginAssetURL
 	} from '@/features/plugins/pluginResources';
 	import Settings from '#lib/Settings.svelte';
-	import Routing from '#lib/Routing.svelte'
-import Rules from '#lib/Rules.svelte'
-import Quota from '#lib/Quota.svelte'
-import Accounts from '#lib/Accounts.svelte'
-import OAuth from '#lib/OAuth.svelte'
-import Usage from '#lib/Usage.svelte';
+	import Routing from '#lib/Routing.svelte';
+	import Rules from '#lib/Rules.svelte';
+	import Quota from '#lib/Quota.svelte';
+	import Accounts from '#lib/Accounts.svelte';
+	import OAuth from '#lib/OAuth.svelte';
+	import Providers from '#lib/Providers.svelte';
+	import Logs from '#lib/Logs.svelte';
+	import System from '#lib/System.svelte';
+	import Plugins from '#lib/Plugins.svelte';
+	import Usage from '#lib/Usage.svelte';
 	let base = $state(''),
 		key = $state(''),
 		remember = $state(false),
@@ -275,7 +279,23 @@ import Usage from '#lib/Usage.svelte';
 							src={resolvePluginAssetURL(resource.menu.path, session.base)}
 							class="h-[75vh] w-full"
 						></iframe>
-					{:else if current.path === '/config'}<Settings {current} />{:else if current.path==='/routing'}<Routing edit={current.params.get('edit')==='harness'}/>{:else if current.path.startsWith('/auth-files/')}<Rules alias={current.path.endsWith('alias')} params={current.params}/>{:else if current.path==='/quota'}<Quota />{:else if current.path==='/auth-files'}<Accounts />{:else if current.path==='/oauth'}<OAuth />{:else}<Usage />{/if}
+					{:else if current.path === '/config'}<Settings
+							{current}
+						/>{:else if current.path === '/routing'}<Routing
+							edit={current.params.get('edit') === 'harness'}
+						/>{:else if current.path.startsWith('/auth-files/')}<Rules
+							alias={current.path.endsWith('alias')}
+							params={current.params}
+						/>{:else if current.path === '/quota'}<Quota
+						/>{:else if current.path === '/auth-files'}<Accounts
+						/>{:else if current.path === '/oauth'}<OAuth
+						/>{:else if current.path === '/ai-providers' || current.path === '/quick-start'}<Providers
+							quick={current.path === '/quick-start'}
+						/>{:else if current.path === '/logs'}<Logs
+						/>{:else if current.path === '/system'}<System
+						/>{:else if current.path === '/plugins'}<Plugins
+							shop={current.params.get('view') === 'store'}
+						/>{:else}<Usage />{/if}
 				{/key}
 			</main>
 		</div>
