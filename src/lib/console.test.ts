@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { index, route, searchConsole } from './navigation';
+import { index, route, searchConsole, groups, t } from './navigation';
 import { traffic } from './traffic';
 import { quotaForKey } from '@/services/api/policies';
 import { policyDraft, applyPolicy, changeClientKey } from '@/features/config/keyPolicies';
@@ -126,6 +126,17 @@ const inventory = [
 	'requests.nonstream-keepalive-interval'
 ];
 const entries = index([]);
+it('finds every sidebar page by name and respects plugin support', () => {
+	for (const page of groups(true).flatMap((group) => group.items)) {
+		const name = t(page.labelKey);
+		expect(name).not.toBe(page.labelKey);
+		expect(
+			searchConsole(entries, name).some((hit) => hit.path === page.path),
+			name
+		).toBe(true);
+	}
+	expect(index([], false).some((hit) => hit.path === '/plugins')).toBe(false);
+});
 it('finds every visual setting by its full path and links to the matching form control', () => {
 	for (const path of inventory) {
 		const hit = searchConsole(entries, path)[0];

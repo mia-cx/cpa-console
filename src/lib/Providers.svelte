@@ -1,11 +1,14 @@
 <script lang="ts">
 	import {
 		apiCallApi,
+		apiClient,
 		configApi,
 		readProviderGroups,
 		mutateProviderGroups,
 		type ProviderFamily
 	} from '@/services/api';
+	import type { SponsorProtocol } from '@/features/providers/types';
+	import { guardConfigConnection } from '@/services/api/configValue';
 	import { isNativeKeyDisabled, applyNativeDisabled } from '@/services/api/nativeDisabled';
 	import { ROUTING_KEY_FAMILIES, ROUTING_COMPAT_FAMILY as compat } from '@/types/routing';
 	import { PROVIDER_BRAND_ORDER, PROVIDER_DESCRIPTORS } from '@/features/providers/descriptors';
@@ -32,7 +35,8 @@
 	let preset = $state(getSponsorProviderDefinition('apikeyFun')),
 		url = $state('https://ai.api.tm'),
 		secret = $state(''),
-		protocol = $state('codex'),
+		protocols = $state<SponsorProtocol[]>(['codex']),
+		bundle = $state<{ kind: ProviderFamily; group: Group }[]>([]),
 		usage = $state<ApiKeyFunUsageSummary | null>();
 	let family = $state<ProviderFamily>('codex'),
 		filter = $state(''),
@@ -73,8 +77,25 @@
 		test = '';
 		member = 0;
 	}
+	function updateDraft(value: unknown) {
+		if (!isRecord(value)) return;
+		draft = value;
+		const protocol = bundle.find((entry) => entry.kind === family);
+		if (protocol) protocol.group = value;
+	}
+	function clean(group: Group) {
+		const next = { ...group };
+		delete next['auth-index'];
+		delete next.auth_index;
+		return next;
+	}
+	function persisted(group: Group) {
+		if (!Array.isArray(group.keys)) throw Error('Missing provider keys.');
+		return { ...clean(group), keys: group.keys.map((k) => (isRecord(k) ? clean(k) : k)) };
+	}
 	async function commit(kind: ProviderFamily, previous?: Group, next?: Group) {
 		if (busy) return;
+		const check = guardConfigConnection();
 		busy = true;
 		try {
 			await mutateProviderGroups(kind, (list) => {
@@ -90,29 +111,19 @@
 					if (next) list[i] = next;
 					else list.splice(i, 1);
 				}
-				return list.map((g) => {
-					const clean: Group = {
-						...g,
-						keys: (g.keys as unknown[]).map((k) => {
-							if (!isRecord(k)) return k;
-							const obj = { ...k };
-							delete obj['auth-index'];
-							return obj;
-						})
-					};
-					delete clean['auth-index'];
-					return clean;
-				});
+				return list.map(persisted);
 			});
 			draft = undefined;
 			secret = '';
-			session.config = await configApi.getConfig();
+			bundle = [];
+			const config = await configApi.getConfig();
+			check();
+			session.config = config;
 		} finally {
 			busy = false;
 		}
 	}
-	async function save() {
-		if (!draft) return;
+	function validate(family: ProviderFamily, draft: Group) {
 		const descriptor = PROVIDER_DESCRIPTORS[family === compat ? 'openaiCompatibility' : family];
 		if (
 			descriptor.baseUrlRequired &&
@@ -122,16 +133,58 @@
 			throw Error('Enter a base URL.');
 		if (family === compat && !draft.name) throw Error('Enter a provider name.');
 		if (!Array.isArray(draft.keys)) throw Error('Add a key.');
-		return commit(family, original, draft);
+	}
+	async function save() {
+		if (!draft || busy) return;
+		validate(family, draft);
+		if (bundle.length < 2) return commit(family, original, draft);
+		const check = guardConfigConnection();
+		const client = apiClient.captureConnection();
+		busy = true;
+		try {
+			const { data, headers } = await client.getRaw('/config');
+			check();
+			if (!headers.etag) throw Error('Missing config ETag');
+			const patch: Partial<Record<ProviderFamily, Group[]>> = {};
+			for (const { kind, group } of bundle) {
+				validate(kind, group);
+				const existing = readProviderGroups(data, kind);
+				if (existing.some((g) => g.name === group.name))
+					throw Error(
+						human(kind) +
+							' already has a group named ' +
+							group.name +
+							'. Edit the existing group in Providers.'
+					);
+				patch[kind] = [...existing, group].map(persisted);
+			}
+			await client.patch(
+				'/config',
+				{ 'api-keys': patch },
+				{ headers: { 'If-Match': headers.etag } }
+			);
+			check();
+			bundle = [];
+			draft = undefined;
+			secret = '';
+			const updated = await configApi.getConfig();
+			check();
+			session.config = updated;
+		} finally {
+			busy = false;
+		}
 	}
 	function presetDraft() {
 		const urls = preset.getProtocolUrls(url);
-		const kind = preset.protocols.find((p) => p === protocol) ?? preset.defaultProtocol;
-		open(kind === 'openai' ? compat : kind, {
-			name: preset.providerName,
-			'base-url': urls[kind === 'claude' ? 'anthropic' : kind],
-			keys: [{ 'api-key': secret }]
-		});
+		bundle = protocols.map((kind) => ({
+			kind: kind === 'openai' ? compat : kind,
+			group: {
+				name: preset.providerName,
+				'base-url': urls[kind === 'claude' ? 'anthropic' : kind],
+				keys: [{ 'api-key': secret }]
+			}
+		}));
+		open(bundle[0].kind, bundle[0].group);
 	}
 	async function checkUsage() {
 		for (const endpoint of getApiKeyFunUsageEndpoints(url)) {
@@ -166,14 +219,24 @@
 			void run(save, 'Provider saved');
 		}}
 	>
-		<h2>{human(family)}</h2>
+		{#if bundle.length > 1}
+			<div class="line">
+				{#each bundle as entry (entry.kind)}
+					<button
+						type="button"
+						aria-pressed={entry.kind === family}
+						onclick={() => open(entry.kind, entry.group)}
+					>
+						{human(entry.kind)}
+					</button>
+				{/each}
+			</div>
+		{:else}<h2>{human(family)}</h2>{/if}
 		<Field
 			label="Provider group"
 			schema={providerSchema(family)}
 			value={draft}
-			change={(v) => {
-				if (isRecord(v)) draft = v;
-			}}
+			change={updateDraft}
 		/>
 		<h2>Connection</h2>
 		<select aria-label="Test key" bind:value={member}>
@@ -185,11 +248,13 @@
 						checked={!isNativeKeyDisabled(draft, k)}
 						onchange={(e) => {
 							if (draft)
-								draft = applyNativeDisabled(draft, {
-									keys: entries(draft).map((_, j) =>
-										i === j ? !e.currentTarget.checked : undefined
-									)
-								});
+								updateDraft(
+									applyNativeDisabled(draft, {
+										keys: entries(draft).map((_, j) =>
+											i === j ? !e.currentTarget.checked : undefined
+										)
+									})
+								);
 						}}
 					/>Enable key {i + 1}
 				</label>{/each}{/if}
@@ -222,10 +287,15 @@
 			{#each models as m (m)}<button type="button" onclick={() => addModel(m)}>+ {m}</button>{/each}
 		</div>
 		<div class="line actions">
-			<Button type="submit" disabled={busy}>Save provider</Button><button
+			<Button type="submit" disabled={busy}>
+				{bundle.length > 1 ? 'Save ' + bundle.length + ' protocols' : 'Save provider'}
+			</Button><button
 				type="button"
 				onclick={() => {
-					if (canLeave()) draft = undefined;
+					if (canLeave()) {
+						draft = undefined;
+						bundle = [];
+					}
 				}}
 			>
 				Cancel
@@ -242,7 +312,7 @@
 					url = preset.baseUrlOptions[0].baseUrl;
 					secret = '';
 					usage = null;
-					protocol = preset.defaultProtocol;
+					protocols = [preset.defaultProtocol];
 				}}
 			>
 				{#each presets as p (p.brand)}<option value={p.brand}>{p.displayName}</option>{/each}
@@ -255,14 +325,17 @@
 					</option>{/each}
 			</select>
 		</label>
-		<label>
-			Protocol<select bind:value={protocol}>
-				{#each preset.protocols as p (p)}<option>{p}</option>{/each}
-			</select>
-		</label>
+		<fieldset>
+			<legend>Protocols</legend>
+			<div class="line">
+				{#each preset.protocols as p (p)}<label class="line">
+						<input type="checkbox" value={p} bind:group={protocols} />{human(p)}
+					</label>{/each}
+			</div>
+		</fieldset>
 		<label>API key<input type="password" bind:value={secret} /></label>
 		<div class="line">
-			<Button disabled={!secret} onclick={presetDraft}>
+			<Button disabled={!secret.trim() || !protocols.length} onclick={presetDraft}>
 				Set up {preset.displayName}
 			</Button>{#if preset.supportsUsageCheck}<button
 					disabled={!secret}
