@@ -295,6 +295,19 @@ try {
 			await go(path);
 			if (name === 'quota') await p.locator('[data-slot=progress]').first().waitFor();
 			await shot(name);
+			if (name === 'aliases') {
+				await p.getByLabel('Provider', { exact: true }).selectOption('codex');
+				await click('Graph');
+				await p.getByRole('button', { name: 'Ledger' }).waitFor();
+				assert.match(p.url(), /provider=codex&view=graph/);
+				await shot('graph');
+				await click('Ledger');
+				await p.getByLabel('Alias', { exact: true }).fill('edited');
+				await p.getByLabel('Provider', { exact: true }).selectOption('claude');
+				await p.getByLabel('Provider', { exact: true }).selectOption('codex');
+				assert.equal(await p.getByLabel('Alias', { exact: true }).inputValue(), 'edited');
+				await click('Discard');
+			}
 			if (name === 'keys') {
 				await click('Edit policy');
 				await p.locator('[data-slot=progress]').first().waitFor();
@@ -339,9 +352,16 @@ try {
 		await click(label);
 		await p.getByRole('button', { name: label, exact: true }).waitFor({ state: 'detached' });
 	};
+	await go(routes.quick);
+	const brand = p.getByRole('combobox', { name: 'Provider' });
+	await brand.selectOption('fennoAI');
+	assert.doesNotMatch(await p.getByLabel('Endpoint').inputValue(), /api\.tm/);
 	await go(routes.keys);
 	await click('Edit policy');
 	await p.getByLabel('Allow Daybreak').check();
+	const prompt = p.waitForEvent('dialog').then((d) => d.dismiss());
+	await Promise.all([p.getByRole('link', { name: 'YAML', exact: true }).click(), prompt]);
+	assert.ok(await p.getByLabel('Allow Daybreak').isChecked());
 	await p.getByLabel('5h cap (%)').fill('40');
 	await click('Stage key');
 	await save();

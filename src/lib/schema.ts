@@ -1,3 +1,4 @@
+import { ERROR_RULE_ACTIONS } from '@/features/providers/errorRules';
 import { DEFAULT_VISUAL_VALUES } from '@/types/visualConfig';
 import { ROUTING_STRATEGIES } from '@/types/routing';
 export type Schema =
@@ -13,7 +14,14 @@ export type Schema =
 export const strings: Schema = { list: 'text' };
 export const headers: Schema = { map: 'text' };
 export const rules: Schema = {
-	list: { fields: { status: 'number', action: 'text', match: strings, 'match-regexr': strings } }
+	list: {
+		fields: {
+			status: 'number',
+			action: { options: ERROR_RULE_ACTIONS },
+			match: strings,
+			'match-regexr': strings
+		}
+	}
 };
 const patterns: Schema = { list: { fields: { pattern: 'text', replacement: 'text' } } };
 const conditions: Schema = { list: { map: 'json' } };

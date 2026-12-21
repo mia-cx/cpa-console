@@ -151,7 +151,9 @@
 			if (session.dirty || session.editingKey) n.cancel();
 			return;
 		}
-		if (current.path === '/config' && route(n.to?.url.hash ?? '').path === '/config') {
+		const destination = route(n.to?.url.hash ?? '').path;
+		if (current.path.startsWith('/auth-files/') && current.path === destination) return;
+		if (current.path === '/config' && destination === '/config') {
 			if (session.editingKey && !confirm('Discard unstaged key changes?')) n.cancel();
 			else session.editingKey = false;
 			return;
@@ -204,6 +206,11 @@
 				href={'#' + p.route}
 				aria-current={resource === p ? 'page' : undefined}
 			>
+				{#if p.pluginLogo}<img
+						alt=""
+						class="size-5"
+						src={resolvePluginAssetURL(p.pluginLogo, session.base)}
+					/>{/if}
 				{p.label}
 			</a>{/each}
 	</nav>

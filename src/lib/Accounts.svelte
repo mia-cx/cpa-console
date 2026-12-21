@@ -267,6 +267,18 @@
 								>
 									Models
 								</button>
+								<a
+									href={'#/auth-files/oauth-model-alias?provider=' +
+										encodeURIComponent(f.type || f.provider || '')}
+								>
+									Model aliases
+								</a>
+								<a
+									href={'#/auth-files/oauth-excluded?provider=' +
+										encodeURIComponent(f.type || f.provider || '')}
+								>
+									Excluded models
+								</a>
 								{#if quotaProvider(f)}<button onclick={() => run(() => read(f))}>Quota</button>{/if}
 							</div>
 							{#if f.siwcBindSupported}<OAuth file={f} siwc />{/if}

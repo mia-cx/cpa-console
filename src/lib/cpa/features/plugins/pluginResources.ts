@@ -94,7 +94,8 @@ export const collectPluginResourceEntries = (plugins: PluginListEntry[]): Plugin
 		return plugin.menus
 			.map((menu, menuIndex): PluginResourceEntry | null => {
 				const path = menu.path.trim();
-				if (!path) return null;
+				if (!path || !/^https?:$/.test(URL.parse(path, 'https://localhost')?.protocol ?? ''))
+					return null;
 
 				const menuLabel = menu.menu.trim();
 				return {

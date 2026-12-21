@@ -121,7 +121,7 @@
 		if (!url || (provider === 'devin' && validateDevinCallback(url, auth?.state)))
 			throw Error('Enter the callback URL.');
 		if (recovery) await recovery.callback(url, controller.signal);
-		else await oauthApi.submitCallback(provider, url, controller.signal);
+		else await oauthApi.submitCallback(siwc ? 'codex' : provider, url, controller.signal);
 		callback = '';
 	}
 </script>
