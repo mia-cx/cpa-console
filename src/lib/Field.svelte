@@ -89,7 +89,7 @@
 			value={String(value ?? '')}
 			onchange={(e) => {
 				const v = e.currentTarget.value;
-				change(v === 'true' || v === 'false' ? v === 'true' : v);
+				change(v);
 			}}
 		>
 			<option value="" disabled>Choose</option>{#each schema.options as option (option)}<option

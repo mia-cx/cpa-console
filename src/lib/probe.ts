@@ -55,7 +55,8 @@ export function transport(family: ProviderFamily, group: Group, i: number) {
 			} else if (family === 'claude') {
 				url = urls.buildClaudeMessagesEndpoint(base);
 				header['anthropic-version'] ??= '2023-06-01';
-				if (!header.authorization) header['x-api-key'] ??= token;
+				header['x-api-key'] ??= token || header.authorization?.replace(/^Bearer\s+/i, '');
+				data.max_tokens = 8;
 			} else {
 				if (token) header.authorization ??= 'Bearer ' + token;
 				if (family === 'codex') {

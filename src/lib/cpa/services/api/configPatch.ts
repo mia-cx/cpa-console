@@ -293,7 +293,8 @@ export function hasConfigPatchChanges(plan: ConfigPatchPlan): boolean {
 
 export async function applyConfigPatch(
 	plan: ConfigPatchPlan,
-	connectionRevision: number
+	connectionRevision: number,
+	etag?: string
 ): Promise<void> {
 	const checkConnection = () => {
 		if (apiClient.getConnectionRevision() !== connectionRevision) {
@@ -306,7 +307,7 @@ export async function applyConfigPatch(
 	checkConnection();
 	if (Object.keys(plan.patch).length) {
 		try {
-			await apiClient.patch('/config', plan.patch);
+			await apiClient.patch('/config', plan.patch, { headers: etag ? { 'If-Match': etag } : {} });
 		} finally {
 			checkConnection();
 		}

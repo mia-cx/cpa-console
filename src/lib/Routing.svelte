@@ -23,7 +23,7 @@
 	let board = $state(buildRoutingBoard({}, [])),
 		draft = $state(draftFromBoard(buildRoutingBoard({}, []))),
 		model = $state(''),
-		drag = '',
+		drag = $state(''),
 		review = $state<RoutingPlan>(),
 		busy = $state(false);
 	let snapshot = $state<Awaited<ReturnType<typeof readNativeHarness>>>(),
@@ -76,6 +76,14 @@
 			const check = guardConfigConnection();
 			const result = await routingApi.applyPlan(board, review);
 			check();
+			// Advance the baseline for successful writes so a retry only sends pending changes.
+			const applied = new Set(result.applied);
+			for (const member of board.members) {
+				if (!applied.has(member.key)) continue;
+				member.priority = review.priorities[member.key] ?? member.priority;
+				for (const slot of member.weights) slot.weight = draft.weights[member.key][slot.index];
+			}
+			if (applied.has('settings')) board.settings = { ...draft.settings };
 			if (result.failed) {
 				review = undefined;
 				throw Error(
@@ -85,12 +93,22 @@
 						' Retry or reload to reconcile.'
 				);
 			}
-			if (changed) {
+			if (changed && snapshot) {
+				if (result.applied.length) draft = draftFromBoard(board);
 				try {
-					await snapshot?.save(harnessMap(rows));
+					const latest = await readNativeHarness();
+					check();
+					if (JSON.stringify(latest.value) !== JSON.stringify(snapshot.value))
+						throw Error('Native harness changed on the server. Reload before saving.');
+					await latest.save(harnessMap(rows));
 				} catch (e) {
 					review = undefined;
-					throw Error('Routing saved. Native harness failed. ' + message(e), { cause: e });
+					throw Error(
+						(result.applied.length ? 'Routing saved. ' : '') +
+							'Native harness failed. ' +
+							message(e),
+						{ cause: e }
+					);
 				}
 			}
 			check();
@@ -157,6 +175,23 @@
 		<label class="line">
 			<input type="checkbox" bind:checked={draft.settings.sessionAffinity} />Session affinity
 		</label>
+		{#snippet gap(index: number)}
+			{#if drag}
+				<section
+					aria-label="New tier"
+					class="rounded-md border border-dashed py-2 text-center"
+					ondragover={(e) => e.preventDefault()}
+					ondrop={(e) => {
+						e.preventDefault();
+						draft.tiers = moveMember(draft.tiers, drag, { kind: 'gap', index });
+						drag = '';
+					}}
+				>
+					New tier
+				</section>
+			{/if}
+		{/snippet}
+		{@render gap(0)}
 		{#each preview.tiers as tier, i (tier.tierId)}
 			<section
 				ondragover={(e) => e.preventDefault()}
@@ -173,6 +208,7 @@
 						class="row between"
 						draggable={!member.locked}
 						ondragstart={() => (drag = row.key)}
+						ondragend={() => (drag = '')}
 						role="group"
 						aria-label={member.name}
 					>
@@ -218,7 +254,8 @@
 							</div>{/if}
 					</div>
 				{/each}
-			</section>{:else}<a href="#/auth-files">Add an account</a>{/each}
+			</section>
+			{@render gap(i + 1)}{:else}<a href="#/auth-files">Add an account</a>{/each}
 		<details id="harness" open={edit}>
 			<summary>Native harness</summary>
 			{#each rows as row (row.provider)}

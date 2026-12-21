@@ -133,6 +133,7 @@ export const modelFields: Schema = {
 		fields: {
 			name: 'text',
 			alias: 'text',
+			priority: 'number',
 			'display-name': 'text',
 			'force-mapping': 'boolean',
 			'max-context-length': 'number',
@@ -202,8 +203,8 @@ export function providerSchema(family: string): Schema {
 	if (family === 'codex')
 		Object.assign(key, { 'alpha-search': 'boolean', 'disable-codex-cloaking': 'boolean' });
 	if (['codex', 'xai'].includes(family)) key.websockets = 'boolean';
-	if (family === 'vertex') Object.assign(key, { location: 'text', openapi: 'boolean' });
-	if (family === 'gemini') key.interactions = 'boolean';
+	if (family === 'vertex')
+		Object.assign(key, { 'openapi-location': 'text', openapi: 'boolean', interactions: 'boolean' });
 	if (family === 'openai-compatibility') shared['support-prompt-cache-key'] = 'boolean';
 	return { fields: { name: 'text', keys: { list: { fields: key } }, ...shared } };
 }

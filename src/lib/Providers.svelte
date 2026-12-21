@@ -177,7 +177,7 @@
 		/>
 		<h2>Connection</h2>
 		<select aria-label="Test key" bind:value={member}>
-			{#each entries(draft) as _, i (i)}<option value={i} disabled={!_}>Key {i + 1}</option>{/each}
+			{#each entries(draft).keys() as i (i)}<option value={i}>Key {i + 1}</option>{/each}
 		</select>
 		{#if family !== compat}{#each entries(draft) as k, i (i)}<label class="line">
 					<input
@@ -236,15 +236,16 @@
 	<div class="stack max-w-xl">
 		<label>
 			Provider<select
-				bind:value={preset}
-				onchange={() => {
+				value={preset.brand}
+				onchange={(e) => {
+					preset = presets[e.currentTarget.selectedIndex];
 					url = preset.baseUrlOptions[0].baseUrl;
 					secret = '';
 					usage = null;
 					protocol = preset.defaultProtocol;
 				}}
 			>
-				{#each presets as p (p.brand)}<option value={p}>{p.displayName}</option>{/each}
+				{#each presets as p (p.brand)}<option value={p.brand}>{p.displayName}</option>{/each}
 			</select>
 		</label>
 		<label>

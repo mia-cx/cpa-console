@@ -103,6 +103,7 @@ function policyField<T>(section: string, field: string, empty: T) {
 }
 
 export const readNativeHarness = policyField<NativeHarness>('routing', 'native-harness', {});
+export const readClientKeys = policyField<string[]>('access', 'api-keys', []);
 export const readKeyPolicies = policyField<KeyPolicy[]>('access', 'key-policies', []);
 
 const DEFAULT_POLL_SECONDS = 300;

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { stringify } from 'yaml';
 import fs from 'node:fs';
@@ -23,6 +24,7 @@ try {
 		server: { host: '127.0.0.1', port: 8317, 'server-id': 'eu-west' },
 		access: {
 			'api-keys': ['sk-example-1234'],
+			'quota-poll-interval': 300,
 			'key-policies': [
 				{
 					key: 'sk-example-1234',
@@ -129,6 +131,8 @@ try {
 		'oauth/auth-url': { url: 'https://example.com/login', state: 'test-state' },
 		'oauth/status': { status: 'wait' }
 	});
+	let etag = '"fixture"';
+	let rejectHarness = true;
 	await p.route('**/*', (r) => {
 		const url = new URL(r.request().url());
 		if (url.origin !== origin) {
@@ -147,7 +151,21 @@ try {
 		if (url.pathname.startsWith('/v8/') && r.request().headers().authorization !== 'Bearer example')
 			return r.fulfill({ status: 401, json: { error: 'Bad key' } });
 		if (r.request().method() !== 'GET')
-			writes.push({ path, body: r.request().postData(), method: r.request().method() });
+			writes.push({
+				path,
+				body: r.request().postData(),
+				method: r.request().method(),
+				tag: r.request().headers()['if-match']
+			});
+		if (path === 'config' && r.request().method() === 'PATCH') etag = '"updated"';
+		if (
+			path === 'config/routing/native-harness' &&
+			r.request().method() === 'PUT' &&
+			rejectHarness
+		) {
+			rejectHarness = false;
+			return r.fulfill({ status: 412, json: { error: 'Concurrent edit' } });
+		}
 		let body =
 			mocks[path] ??
 			(path.startsWith('config/') ? path.split('/').reduce((a, k) => a?.[k], mocks) : undefined) ??
@@ -189,7 +207,7 @@ try {
 			body = { status_code: 200, body: q };
 		}
 		return r.fulfill({
-			headers: { 'X-CPA-Version': 'v8.0.77', 'X-CPA-Support-Plugin': 'true', etag: '"fixture"' },
+			headers: { 'X-CPA-Version': 'v8.0.77', 'X-CPA-Support-Plugin': 'true', etag },
 			...(typeof body === 'string' ? { contentType: 'text/plain', body } : { json: body })
 		});
 	});
@@ -316,6 +334,71 @@ try {
 		}
 		console.log(size, 'complete');
 	}
+	const save = async (label = 'Save changes') => {
+		await click('Review changes');
+		await click(label);
+		await p.getByRole('button', { name: label, exact: true }).waitFor({ state: 'detached' });
+	};
+	await go(routes.keys);
+	await click('Edit policy');
+	await p.getByLabel('Allow Daybreak').check();
+	await p.getByLabel('5h cap (%)').fill('40');
+	await click('Stage key');
+	await save();
+	const policy = writes.at(-1);
+	assert.equal(policy.path, 'config/access/key-policies');
+	assert.equal(policy.method, 'PUT');
+	assert.equal(policy.tag, etag);
+	assert.deepEqual(JSON.parse(policy.body), [
+		{ ...config.access['key-policies'][0], daybreak: true, quota: { codex: { '5h': 40 } } }
+	]);
+	await click('Edit policy');
+	await click('Rotate');
+	const rotated = await p.getByLabel('Client key', { exact: true }).inputValue();
+	await click('Stage key');
+	await save();
+	const patch = writes.at(-1);
+	assert.equal(patch.path, 'config');
+	assert.equal(patch.method, 'PATCH');
+	assert.equal(patch.tag, '"fixture"');
+	assert.deepEqual(JSON.parse(patch.body), {
+		access: {
+			'api-keys': [rotated],
+			'key-policies': [{ ...config.access['key-policies'][0], key: rotated }]
+		}
+	});
+	await p.getByLabel('Quota poll interval').fill('120');
+	await p.getByLabel('Quota poll interval').blur();
+	await save();
+	assert.equal(writes.at(-1).path, 'config/access/quota-poll-interval');
+	assert.equal(writes.at(-1).body, '120');
+	await p.getByLabel('Quota poll interval').fill('240');
+	await p.getByRole('link', { name: 'YAML', exact: true }).click();
+	const source = p.getByLabel('Configuration YAML');
+	assert.match(await source.inputValue(), /quota-poll-interval: 240/);
+	await source.fill((await source.inputValue()) + '# keep this comment\\n');
+	await save();
+	assert.equal(writes.at(-1).path, 'config.yaml');
+	assert.equal(writes.at(-1).tag, etag);
+	assert.match(writes.at(-1).body, /keep this comment/);
+	etag = '"initial"';
+	await go('/routing?edit=harness');
+	await p.getByLabel('Request retries').fill('5');
+	await p.getByRole('combobox', { name: 'codex', exact: true }).selectOption('none');
+	writes.length = 0;
+	await save('Apply changes');
+	await p.getByRole('alert').filter({ hasText: 'Native harness failed' }).waitFor();
+	await save('Apply changes');
+	assert.deepEqual(
+		writes.map((r) => [r.path, r.tag]),
+		[
+			['config', '"initial"'],
+			['config/routing/native-harness', '"updated"'],
+			['config/routing/native-harness', '"updated"']
+		]
+	);
+	assert.deepEqual(JSON.parse(writes.at(-1).body), { codex: [] });
+	console.log('Conditional policy, key rotation, interval, YAML and routing retry passed');
 	console.log('QA issues', JSON.stringify(failures));
 	if (failures.length) process.exitCode = 1;
 } finally {

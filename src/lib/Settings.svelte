@@ -2,11 +2,17 @@
 	import { onMount, tick } from 'svelte';
 	import { diffLines } from 'diff';
 	import { configApi, configFileApi, apiClient } from '@/services/api';
-	import { readKeyPolicies, readQuotaPollInterval, type KeyPolicy } from '@/services/api/policies';
+	import {
+		readClientKeys,
+		readKeyPolicies,
+		readQuotaPollInterval,
+		type KeyPolicy
+	} from '@/services/api/policies';
 	import { guardConfigConnection } from '@/services/api/configValue';
 	import {
 		applyConfigPatch,
 		buildConfigPatch,
+		rebaseConfigDraft,
 		assertConfigListsUnchanged
 	} from '@/services/api/configPatch';
 	import {
@@ -29,7 +35,8 @@
 		busy = $state(false),
 		find = $state(''),
 		editor = $state<HTMLTextAreaElement>(),
-		sourceChanged = $state(false);
+		sourceChanged = $state(false),
+		recover = $state(false);
 	const common = ['host', 'port', 'apiKeys', 'proxyUrl', 'debug', 'loggingToFile'];
 	const fields = $derived(
 		CONFIG_FIELD_SEARCH_INDEX.filter((f) =>
@@ -64,6 +71,8 @@
 		const next = await configFileApi.fetchConfigYamlSnapshot();
 		check();
 		snapshot = next;
+		recover = false;
+		session.editingKey = false;
 		yaml = next.yaml;
 		sourceChanged = false;
 		review = false;
@@ -84,14 +93,26 @@
 		update([[path, v]]);
 	}
 	function writeKeys(keys: string[], policies: KeyPolicy[]) {
-		update([
-			[['access', 'api-keys'], keys],
-			[['access', 'key-policies'], policies]
-		]);
+		const fields: [string[], unknown][] = [[['access', 'api-keys'], keys]];
+		if (policies.length || parsed.data?.access?.['key-policies'])
+			fields.push([['access', 'key-policies'], policies]);
+		update(fields);
+	}
+	async function reconcile() {
+		if (!snapshot || sourceChanged) return;
+		const check = guardConfigConnection();
+		const latest = await configFileApi.fetchConfigYamlSnapshot();
+		check();
+		yaml = rebaseConfigDraft(snapshot.yaml, yaml, latest.yaml);
+		snapshot = latest;
+		recover = false;
+		review = true;
 	}
 	function discard() {
 		if (snapshot && canLeave()) {
 			yaml = snapshot.yaml;
+			recover = false;
+			session.editingKey = false;
 			sourceChanged = false;
 			review = false;
 			session.error = '';
@@ -107,6 +128,8 @@
 			if (sourceChanged) await configFileApi.saveConfigYaml(yaml, snapshot.etag, snapshot.encoding);
 			else {
 				const plan = buildConfigPatch(snapshot.yaml, yaml);
+				const { headers } = await apiClient.getRaw('/config');
+				check();
 				const latest = await configFileApi.fetchConfigYamlSnapshot();
 				check();
 				assertConfigListsUnchanged(snapshot.yaml, yaml, latest.yaml);
@@ -127,11 +150,8 @@
 					if (field === 'quota-poll-interval')
 						await (await readQuotaPollInterval()).save(access[field]);
 					else if (field === 'key-policies') await (await readKeyPolicies()).save(access[field]);
-					else if (field === 'api-keys')
-						await apiClient.put('/config/access/api-keys', access[field], {
-							headers: latest.etag ? { 'If-Match': latest.etag } : {}
-						});
-					else await applyConfigPatch(plan, rev);
+					else if (field === 'api-keys') await (await readClientKeys()).save(access[field]);
+					else await applyConfigPatch(plan, rev, headers.etag);
 				} else if (
 					single &&
 					JSON.stringify(plan.patch) ===
@@ -142,7 +162,7 @@
 						})
 				)
 					await configApi.updateRequestLog(parsed.data.observability.logs['request-log']);
-				else await applyConfigPatch(plan, rev);
+				else await applyConfigPatch(plan, rev, headers.etag);
 			}
 			check();
 			await load();
@@ -151,6 +171,9 @@
 			check();
 			session.config = cfg;
 			notify('Configuration saved');
+		} catch (e) {
+			recover = !sourceChanged && dirty;
+			throw e;
 		} finally {
 			busy = false;
 		}
@@ -197,6 +220,7 @@
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();
+			if (session.editingKey) return;
 			if (!review) review = true;
 			else void run(save);
 		}}
@@ -247,12 +271,16 @@
 					{const label = $derived(
 						[f.qualifierKey && t(f.qualifierKey), t(f.labelKey)].filter(Boolean).join(' · ')
 					)}
-					<section class="row" id={f.fieldId} tabindex="-1">
-						{#if f.fieldId === 'apiKeys'}<Keys
-								keys={parsed.data?.access?.['api-keys'] ?? []}
-								policies={parsed.data?.access?.['key-policies'] ?? []}
-								write={writeKeys}
-							/>
+					<section
+						class={['row', { resettable: value !== undefined && f.fieldId !== 'apiKeys' }]}
+						id={f.fieldId}
+						tabindex="-1"
+					>
+						{#if f.fieldId === 'apiKeys'}{#key current}{#key snapshot}<Keys
+										keys={parsed.data?.access?.['api-keys'] ?? []}
+										policies={parsed.data?.access?.['key-policies'] ?? []}
+										write={writeKeys}
+									/>{/key}{/key}
 						{:else}<Field
 								{label}
 								schema={setting(f.fieldId)}
@@ -291,7 +319,10 @@
 					</section>{/if}
 			{/if}
 			{#if parsed.error}<pre role="alert" class="text-destructive">{parsed.error}</pre>{/if}
-			{#if dirty}<div class="line actions">
+			{#if dirty && !session.editingKey}<div class="line actions">
+					{#if recover}<button type="button" onclick={() => run(reconcile)}>
+							Review against latest
+						</button>{/if}
 					<Button type="submit" disabled={!!parsed.error}>
 						{review ? 'Save changes' : 'Review changes'}
 					</Button>{#if review}<button type="button" onclick={() => (review = false)}>
@@ -310,6 +341,9 @@
 	section:focus {
 		outline: 2px solid var(--primary);
 		outline-offset: 6px;
+	}
+	.resettable {
+		padding-right: 52px;
 	}
 	.clear {
 		padding: 0 6px;

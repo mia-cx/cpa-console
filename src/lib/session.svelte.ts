@@ -17,6 +17,7 @@ export const session = $state({
 	error: '',
 	notice: '',
 	dirty: false,
+	editingKey: false,
 	refresh: 0
 });
 export const stored = () => storage.getItem<{ base: string; key: string }>('cpa.login');
@@ -43,6 +44,7 @@ export function logout() {
 	Object.assign(session, {
 		connected: false,
 		dirty: false,
+		editingKey: false,
 		config: {},
 		files: [],
 		plugins: [],
@@ -102,7 +104,7 @@ export async function connect(server: string, key: string, remember: boolean) {
 	}
 }
 export function canLeave() {
-	return !session.dirty || confirm('Discard unsaved changes?');
+	return (!session.dirty && !session.editingKey) || confirm('Discard unsaved changes?');
 }
 export function refresh() {
 	if (!canLeave()) return;

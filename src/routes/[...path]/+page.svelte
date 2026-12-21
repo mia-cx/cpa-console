@@ -148,12 +148,19 @@
 	});
 	beforeNavigate((n) => {
 		if (n.willUnload) {
-			if (session.dirty) n.cancel();
+			if (session.dirty || session.editingKey) n.cancel();
 			return;
 		}
-		if (current.path === '/config' && route(n.to?.url.hash ?? '').path === '/config') return;
+		if (current.path === '/config' && route(n.to?.url.hash ?? '').path === '/config') {
+			if (session.editingKey && !confirm('Discard unstaged key changes?')) n.cancel();
+			else session.editingKey = false;
+			return;
+		}
 		if (!canLeave()) n.cancel();
-		else session.dirty = false;
+		else {
+			session.dirty = false;
+			session.editingKey = false;
+		}
 	});
 	afterNavigate(() => {
 		drawer?.close();

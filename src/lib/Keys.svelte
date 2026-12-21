@@ -30,6 +30,12 @@
 		custom = $state('');
 	let usage = $state<Awaited<ReturnType<typeof fetchKeyQuota>>>([]),
 		catalog = $state<Awaited<ReturnType<typeof loadPolicyModels>>>();
+	$effect(() => {
+		session.editingKey = !!draft;
+		return () => {
+			session.editingKey = false;
+		};
+	});
 	const id = (k: string) =>
 		'label:' + bytesToHex(sha256(new TextEncoder().encode(session.base + '|' + k)));
 	const local = (k: string) => localStorage.getItem(id(k)) || '';
@@ -44,15 +50,14 @@
 		usage = [];
 		custom = '';
 		const owner = draft;
-		try {
-			const [report, choices] = await Promise.all([fetchKeyQuota(k), loadPolicyModels()]);
-			if (owner === draft) {
-				usage = report;
-				catalog = choices;
-			}
-		} catch (e) {
-			if (owner === draft) error = message(e);
-		}
+		catalog = undefined;
+		const [report, choices] = await Promise.allSettled([fetchKeyQuota(k), loadPolicyModels()]);
+		if (owner !== draft) return;
+		if (report.status === 'fulfilled') usage = report.value;
+		if (choices.status === 'fulfilled') catalog = choices.value;
+		error = [report, choices]
+			.flatMap((result) => (result.status === 'rejected' ? [message(result.reason)] : []))
+			.join(' ');
 	}
 	function stage() {
 		if (!draft) return;
