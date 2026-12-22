@@ -4,6 +4,7 @@ import { t } from './navigation';
 import { message } from './session.svelte';
 import { getStatusFromError } from '@/utils/quota';
 import { guardConfigConnection } from '@/services/api/configValue';
+import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { CODEX_CONFIG as codex } from '@/features/quota/providers/codex/data';
 import { CLAUDE_CONFIG as claude } from '@/features/quota/providers/claude/data';
 import { ANTIGRAVITY_CONFIG as antigravity } from '@/features/quota/providers/antigravity/data';
@@ -95,4 +96,33 @@ export function plan(q: Quota) {
 	if ('subscription' in q) return q.subscription?.plan || q.subscription?.tierName;
 	if ('plan' in q) return q.plan;
 	if ('data' in q && q.data && 'planName' in q.data) return q.data.planName;
+}
+
+/** Quota reports shared by Accounts and Account quota, keyed by account. */
+export const quota = $state<{ reports: Record<string, Quota>; loading: Record<string, boolean> }>({
+	reports: {},
+	loading: {}
+});
+
+/** Read one account's quota unless a read is already in flight. */
+export async function readQuota(file: AuthFileItem) {
+	const adapter = quotaProvider(file);
+	const key = getQuotaCacheKey(file);
+	if (!adapter || quota.loading[key]) return;
+	quota.loading[key] = true;
+	try {
+		quota.reports[key] = await adapter.read(file);
+	} finally {
+		quota.loading[key] = false;
+	}
+}
+
+/** Read quota for many accounts, four at a time, stopping if the connection changes. */
+export async function readQuotas(files: AuthFileItem[]) {
+	const check = guardConfigConnection(),
+		list = files.filter((f) => quotaProvider(f));
+	while (list.length) {
+		check();
+		await Promise.all(list.splice(0, 4).map(readQuota));
+	}
 }

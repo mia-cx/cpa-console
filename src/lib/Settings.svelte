@@ -27,6 +27,10 @@
 	import Field from './Field.svelte';
 	import Keys from './Keys.svelte';
 	import { Button } from './components/ui/button';
+	import { Input } from './components/ui/input';
+	import { Skeleton } from './components/ui/skeleton';
+	import { RotateCcw, Search, ChevronUp, ChevronDown } from '@lucide/svelte';
+	import { pageActions } from './ui.svelte';
 	import { session, run, canLeave, notify, message } from './session.svelte';
 	let { current }: { current: ReturnType<typeof route> } = $props();
 	let snapshot = $state<Awaited<ReturnType<typeof configFileApi.fetchConfigYamlSnapshot>>>(),
@@ -77,6 +81,7 @@
 		sourceChanged = false;
 		review = false;
 	}
+	pageActions(actions);
 	onMount(() => {
 		void run(load);
 	});
@@ -194,28 +199,29 @@
 	}
 </script>
 
-<div class="between mb-5">
-	<div class="line">
-		<a
-			href={'#/config?section=' + current.section}
-			aria-current={!current.source ? 'page' : undefined}
-		>
-			Form
-		</a><a
-			href={'#/config?section=' + current.section + '&mode=source'}
-			aria-current={current.source ? 'page' : undefined}
-		>
-			YAML
-		</a>
-	</div>
-	<button
+{#snippet actions()}
+	<nav class="inline-flex rounded-lg bg-muted p-0.5" aria-label="Editor">
+		{#each [['Form', false], ['YAML', true]] as const as [name, source] (name)}
+			<a
+				data-slot="tab"
+				href={'#/config?section=' + current.section + (source ? '&mode=source' : '')}
+				aria-current={current.source === source ? 'page' : undefined}
+				class="rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current]:bg-background aria-[current]:text-foreground aria-[current]:shadow-sm"
+			>
+				{name}
+			</a>
+		{/each}
+	</nav>
+	<Button
+		variant="outline"
 		onclick={() => {
 			if (canLeave()) void run(load);
 		}}
 	>
-		Reload
-	</button>
-</div>
+		<RotateCcw />Reload
+	</Button>
+{/snippet}
+
 {#if snapshot}
 	<form
 		onsubmit={(e) => {
@@ -225,142 +231,187 @@
 			else void run(save);
 		}}
 	>
-		<fieldset disabled={busy}>
+		<fieldset disabled={busy} class="grid grid-cols-1 gap-6">
 			{#if review}
-				<h2>Review changes</h2>
-				<pre class="my-4">{#each diffLines(snapshot.yaml, yaml) as part, i (i)}<span
-							class={part.added
-								? 'font-bold text-primary'
-								: part.removed
-									? 'text-destructive line-through'
-									: 'muted'}>{part.value}</span
-						>{/each}</pre>
+				<section class="grid gap-3">
+					<h2>Review changes</h2>
+					<pre
+						class="max-h-[60vh] overflow-auto rounded-xl bg-card p-4 text-xs leading-relaxed ring-1 ring-foreground/10">{#each diffLines(snapshot.yaml, yaml) as part, i (i)}<span
+								class={part.added
+									? 'block bg-primary/10 text-primary'
+									: part.removed
+										? 'block bg-destructive/10 text-destructive line-through'
+										: 'text-muted-foreground'}>{part.value}</span
+							>{/each}</pre>
+				</section>
 			{:else if current.source}
-				<div class="line mb-3">
-					<input
-						type="search"
-						class="flex-1"
-						aria-label="Find in YAML"
-						placeholder="Find in YAML"
-						bind:value={find}
-						onkeydown={(e) => {
-							if (e.key === 'Enter') {
-								e.preventDefault();
-								jump(e.shiftKey);
-							}
-						}}
-					/><button type="button" onclick={() => jump(true)}>Previous</button><button
-						type="button"
-						onclick={() => jump(false)}
-					>
-						Next
-					</button>
-				</div>
-				<textarea
-					aria-label="Configuration YAML"
-					class="h-[60vh] font-mono text-sm"
-					spellcheck="false"
-					wrap="off"
-					bind:this={editor}
-					bind:value={yaml}
-					oninput={() => (sourceChanged = true)}></textarea>
-			{:else if parsed.doc}
-				{#each fields as f (f.fieldId)}
-					{const path = $derived(f.yamlKeys ?? [])}
-					{const value = $derived(parsed.doc.getIn(path, true))}
-					{const label = $derived(
-						[f.qualifierKey && t(f.qualifierKey), t(f.labelKey)].filter(Boolean).join(' · ')
-					)}
-					<section
-						class={['row', { resettable: value !== undefined && f.fieldId !== 'apiKeys' }]}
-						id={f.fieldId}
-						tabindex="-1"
-					>
-						{#if f.fieldId === 'apiKeys'}{#key current}{#key snapshot}<Keys
-										keys={parsed.data?.access?.['api-keys'] ?? []}
-										policies={parsed.data?.access?.['key-policies'] ?? []}
-										write={writeKeys}
-									/>{/key}{/key}
-						{:else}<Field
-								{label}
-								schema={setting(f.fieldId)}
-								value={path.reduce((obj, k) => obj?.[k], parsed.data) ?? fallback(f.fieldId)}
-								change={(v) => change(path, v)}
+				<div class="grid gap-3">
+					<div class="flex gap-2">
+						<div class="relative flex-1">
+							<Search class="absolute top-2 left-2.5 size-4 text-muted-foreground" />
+							<Input
+								type="search"
+								class="pl-8"
+								aria-label="Find in YAML"
+								placeholder="Find in YAML"
+								bind:value={find}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') {
+										e.preventDefault();
+										jump(e.shiftKey);
+									}
+								}}
 							/>
-							{#if value !== undefined}<button
-									type="button"
-									class="clear"
-									onclick={() => change(path, undefined)}
-								>
-									Reset
-								</button>{/if}
-						{/if}
-					</section>
-				{/each}
-				{#if current.section === 'keys'}<section id="poll" class="row" tabindex="-1">
-						<label>
-							Quota poll interval (seconds)<input
+						</div>
+						<Button
+							variant="outline"
+							size="icon"
+							aria-label="Previous match"
+							onclick={() => jump(true)}
+						>
+							<ChevronUp />
+						</Button>
+						<Button
+							variant="outline"
+							size="icon"
+							aria-label="Next match"
+							onclick={() => jump(false)}
+						>
+							<ChevronDown />
+						</Button>
+					</div>
+					<textarea
+						aria-label="Configuration YAML"
+						class="h-[65vh] w-full resize-y rounded-xl border bg-card p-4 font-mono text-[13px] leading-[21px] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+						spellcheck="false"
+						wrap="off"
+						bind:this={editor}
+						bind:value={yaml}
+						oninput={() => (sourceChanged = true)}></textarea>
+				</div>
+			{:else if parsed.doc}
+				{#if current.section === 'keys'}
+					{#key current}{#key snapshot}<Keys
+								keys={parsed.data?.access?.['api-keys'] ?? []}
+								policies={parsed.data?.access?.['key-policies'] ?? []}
+								write={writeKeys}
+							/>{/key}{/key}
+					<section
+						id="poll"
+						tabindex="-1"
+						class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10"
+					>
+						<label for="poll-interval" class="font-medium">Check key quota every</label>
+						<span class="flex items-center gap-2 text-sm text-muted-foreground">
+							<Input
+								id="poll-interval"
+								class="w-24 text-right"
 								type="number"
 								min="1"
 								required
 								value={parsed.data?.access?.['quota-poll-interval'] || 300}
 								onchange={(e) =>
 									change(['access', 'quota-poll-interval'], Number(e.currentTarget.value))}
-							/>
-						</label>
-					</section>{/if}
-				{#if current.section === 'logging'}<section class="row" id="request-log" tabindex="-1">
-						<Field
-							label="Request logging"
-							schema="boolean"
-							value={parsed.data?.observability?.logs?.['request-log']}
-							change={(v) => change(['observability', 'logs', 'request-log'], v)}
-						/>
-					</section>{/if}
+							/>seconds
+						</span>
+					</section>
+				{:else}
+					<div class="rows rounded-xl bg-card ring-1 ring-foreground/10">
+						{#each fields as f (f.fieldId)}
+							{const path = $derived(f.yamlKeys ?? [])}
+							{const value = $derived(parsed.doc.getIn(path, true))}
+							{const label = $derived(
+								[f.qualifierKey && t(f.qualifierKey), t(f.labelKey)].filter(Boolean).join(' · ')
+							)}
+							<section class="setting" id={f.fieldId} tabindex="-1">
+								<div class="min-w-0 flex-1">
+									{#if f.fieldId === 'apiKeys'}
+										{#key snapshot}<Keys
+												keys={parsed.data?.access?.['api-keys'] ?? []}
+												policies={parsed.data?.access?.['key-policies'] ?? []}
+												write={writeKeys}
+											/>{/key}
+									{:else}<Field
+											{label}
+											schema={setting(f.fieldId)}
+											value={path.reduce((obj, k) => obj?.[k], parsed.data) ?? fallback(f.fieldId)}
+											change={(v) => change(path, v)}
+										/>{/if}
+								</div>
+								<!-- The slot stays reserved so controls don't shift when a value becomes resettable. -->
+								{#if f.fieldId !== 'apiKeys'}<span class="w-12 shrink-0 text-right">
+										{#if value !== undefined}<Button
+												variant="ghost"
+												size="xs"
+												class="text-muted-foreground"
+												aria-label={'Reset ' + label}
+												onclick={() => change(path, undefined)}
+											>
+												Reset
+											</Button>{/if}
+									</span>{/if}
+							</section>
+						{/each}
+						{#if current.section === 'logging'}<section
+								class="setting"
+								id="request-log"
+								tabindex="-1"
+							>
+								<div class="flex-1">
+									<Field
+										label="Log every request"
+										schema="boolean"
+										value={parsed.data?.observability?.logs?.['request-log']}
+										change={(v) => change(['observability', 'logs', 'request-log'], v)}
+									/>
+								</div>
+								<span class="w-12 shrink-0"></span>
+							</section>{/if}
+					</div>
+				{/if}
 			{/if}
 			{#if parsed.error}<pre role="alert" class="text-destructive">{parsed.error}</pre>{/if}
-			{#if dirty && !session.editingKey}<div class="line actions">
-					{#if recover}<button type="button" onclick={() => run(reconcile)}>
-							Review against latest
-						</button>{/if}
+			{#if dirty && !session.editingKey}<div class="savebar">
 					<Button type="submit" disabled={!!parsed.error}>
 						{review ? 'Save changes' : 'Review changes'}
-					</Button>{#if review}<button type="button" onclick={() => (review = false)}>
-							Edit
-						</button>{/if}<button type="button" onclick={discard}>Discard</button>
+					</Button>
+					{#if review}<Button variant="outline" onclick={() => (review = false)}>
+							Back to editing
+						</Button>{/if}
+					{#if recover}<Button variant="outline" onclick={() => run(reconcile)}>
+							Review against latest
+						</Button>{/if}
+					<Button variant="ghost" class="ml-auto" onclick={discard}>Discard changes</Button>
 				</div>{/if}
 		</fieldset>
 	</form>
+{:else}
+	<div class="grid gap-3">
+		<Skeleton class="h-14 w-full rounded-xl" /><Skeleton class="h-14 w-full rounded-xl" />
+	</div>
 {/if}
 
 <style>
 	section {
-		position: relative;
-		scroll-margin-top: 85px;
+		scroll-margin-top: 90px;
 	}
+	section:focus-visible,
 	section:focus {
-		outline: 2px solid var(--primary);
-		outline-offset: 6px;
+		outline: 2px solid var(--ring);
+		outline-offset: -2px;
+		border-radius: var(--radius);
 	}
-	.resettable {
-		padding-right: 52px;
+	.setting {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		padding: 14px 16px;
 	}
-	.clear {
-		padding: 0 6px;
-		min-height: 22px;
-		font-size: 12px;
-		color: var(--muted-foreground);
-		border: 0;
-		position: absolute;
-		top: 11px;
-		right: 0;
-	}
-	a {
-		padding: 6px 12px;
-		border-radius: 6px;
-	}
-	a[aria-current] {
-		background: var(--selected);
-		font-weight: 600;
+	/* Scalar settings sit label left, control right where there is room. */
+	@media (min-width: 720px) {
+		.setting :global(> div > .field) {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
+			align-items: center;
+		}
 	}
 </style>

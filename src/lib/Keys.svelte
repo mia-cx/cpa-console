@@ -8,10 +8,20 @@
 	} from '@/features/config/keyPolicies';
 	import { fetchKeyQuota, windows, type KeyPolicy } from '@/services/api/policies';
 	import { Button } from './components/ui/button';
-	import { Progress } from './components/ui/progress';
+	import { Input } from './components/ui/input';
+	import { Switch } from './components/ui/switch';
+	import { Badge } from './components/ui/badge';
+	import { Toggle } from './components/ui/toggle';
+	import Choice from './Choice.svelte';
+	import Editor from './Editor.svelte';
+	import Meter from './Meter.svelte';
+	import ProviderBadge from './ProviderBadge.svelte';
 	import { copy, message, session } from './session.svelte';
+	import { ask } from './ui.svelte';
 	import { sha256 } from '@noble/hashes/sha2.js';
 	import { bytesToHex } from '@noble/hashes/utils.js';
+	import { Copy, Eye, EyeOff, Plus, RefreshCw, Trash2, KeyRound } from '@lucide/svelte';
+	/** Client keys with their policies. Edits stage into the page's configuration draft. */
 	let {
 		keys,
 		policies,
@@ -30,6 +40,7 @@
 		custom = $state('');
 	let usage = $state<Awaited<ReturnType<typeof fetchKeyQuota>>>([]),
 		catalog = $state<Awaited<ReturnType<typeof loadPolicyModels>>>();
+	const names: Record<string, string> = { '5h': '5-hour', daily: 'Daily', weekly: 'Weekly' };
 	$effect(() => {
 		session.editingKey = !!draft;
 		return () => {
@@ -40,6 +51,15 @@
 		'label:' + bytesToHex(sha256(new TextEncoder().encode(session.base + '|' + k)));
 	const local = (k: string) => localStorage.getItem(id(k)) || '';
 	const generate = () => 'sk-' + bytesToHex(crypto.getRandomValues(new Uint8Array(24)));
+	const strength = $derived(
+		!draft
+			? 0
+			: draft.key.length >= 32 && new Set(draft.key).size >= 12
+				? 3
+				: draft.key.length >= 20
+					? 2
+					: 1
+	);
 	async function edit(k = '') {
 		original = k;
 		label = local(k);
@@ -63,7 +83,7 @@
 		if (!draft) return;
 		const k = draft.key.trim();
 		if (!k || keys.some((item) => item !== original && item === k)) {
-			error = 'Enter a unique client key.';
+			error = 'Another key already uses this value. Generate a new one.';
 			return;
 		}
 		const next = original ? changeClientKey(policies, original, k) : policies;
@@ -93,180 +113,261 @@
 				? draft.providers.filter((s) => s !== p)
 				: [...draft.providers, p];
 	}
+	function addCustom() {
+		const p = custom.trim().toLowerCase();
+		if (p && draft && !draft.providers.includes(p)) toggle(p);
+		custom = '';
+	}
 </script>
 
-{#if draft}
-	<div class="stack">
-		<div class="between">
-			<h2>{original ? 'Edit key' : 'Add key'}</h2>
-			<button type="button" onclick={() => (draft = undefined)}>Cancel</button>
-		</div>
-		<div class="line">
-			<label class="min-w-44 flex-1">
-				Client key<input required type={show ? 'text' : 'password'} bind:value={draft.key} />
-			</label>
-			<button type="button" class="self-end" onclick={() => (show = !show)}>
-				{show ? 'Hide' : 'Show'}
-			</button>
-			<button
-				type="button"
-				class="self-end"
-				onclick={() => {
-					if (draft) {
-						draft.key = generate();
-						show = true;
-					}
-				}}
-			>
-				{original ? 'Rotate' : 'Generate'}
-			</button>
-			<button type="button" class="self-end" onclick={() => draft && copy(draft.key)}>Copy</button>
-		</div>
-		<small>
-			Strength · {draft.key.length >= 32 && new Set(draft.key).size >= 12
-				? 'Strong'
-				: draft.key.length >= 20
-					? 'Moderate'
-					: 'Weak'}
-		</small>
-		<div class="grid gap-3 sm:grid-cols-2">
-			<label>Policy name<input bind:value={draft.name} /></label><label>
-				Browser label<input bind:value={label} />
-			</label>
-		</div>
-		<label class="line">
-			<input type="checkbox" bind:checked={draft.daybreak} />Allow Daybreak
-		</label>
-		<h3>Allowed providers</h3>
-		<div class="line">
-			<button
-				type="button"
-				aria-pressed={!draft.providers.length}
-				onclick={() => {
-					if (draft) draft.providers = [];
-				}}
-			>
-				All
-			</button>
-			{#each providers as p (p)}<label class="line">
-					<input
-						type="checkbox"
-						checked={draft.providers.includes(p)}
-						onchange={() => toggle(p)}
-					/>{p}
-				</label>{/each}
-		</div>
-		<div class="line">
-			<input
-				class="flex-1"
-				aria-label="Custom provider"
-				placeholder="Provider ID"
-				bind:value={custom}
-			/><button
-				type="button"
-				disabled={!custom.trim()}
-				onclick={() => {
-					toggle(custom.trim().toLowerCase());
-					custom = '';
-				}}
-			>
-				Toggle provider
-			</button>
-		</div>
-		<label>Model patterns<input placeholder="All models" bind:value={models} /></label>
-		{#if catalog}<select
-				aria-label="Add model"
-				onchange={(e) => {
-					models = [models, e.currentTarget.value].filter(Boolean).join(', ');
-					e.currentTarget.value = '';
-				}}
-			>
-				<option value="">
-					Add model
-				</option>{#each catalog.options(draft.providers) as model (model)}<option>
-						{model}
-					</option>{/each}
-			</select>{/if}
-		<h3>Quota caps</h3>
-		{#each pools as id (id)}
-			{const pool = $derived(usage.flatMap((g) => g.pools).find((p) => p.id === id))}
-			<strong>{id}</strong>
-			{#if pool && !pool.cappable}<p>{pool.reason || 'No quota data'}</p>{:else}
-				<div class="grid gap-4 sm:grid-cols-3">
-					{#each windows as w (w)}
-						{const reading = $derived(pool?.windows.find((row) => row.window === w))}
-						{const limit = $derived(draft.caps[id]?.[w] || '100')}
-						<div class="stack">
-							<label>
-								{w} cap (%)<input
-									type="number"
-									min="0"
-									max="100"
-									step="any"
-									placeholder="Uncapped"
-									value={draft.caps[id]?.[w] ?? ''}
-									oninput={(e) => {
-										if (draft) draft.caps[id] = { ...draft.caps[id], [w]: e.currentTarget.value };
-									}}
-								/>
-							</label>
-							{#if reading?.consumed !== undefined}<Progress
-									aria-label={w + ' consumption'}
-									value={Math.min(
-										100,
-										Number(limit) ? (100 * reading.consumed) / Number(limit) : 100
-									)}
-								/><small>
-									{reading.consumed}% used{reading.reset
-										? ' · Resets ' + new Date(reading.reset).toLocaleString()
-										: ''}
-								</small>{/if}
+<div class="grid gap-3">
+	<div class="flex items-center justify-between gap-3">
+		<span class="text-sm text-muted-foreground">
+			{keys.length === 1 ? '1 key' : keys.length + ' keys'}
+		</span>
+		<Button onclick={() => edit()}><Plus />Add key</Button>
+	</div>
+	{#if keys.length}
+		<div class="rows rounded-xl bg-card ring-1 ring-foreground/10">
+			{#each keys as key, i (key)}
+				{const policy = $derived(policies.find((p) => p.key === key))}
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+					<div class="grid min-w-0 flex-1 gap-1">
+						<div class="flex min-w-0 items-center gap-2">
+							<h3 class="truncate">{local(key) || policy?.name || 'Key ' + (i + 1)}</h3>
+							<code class="text-xs text-muted-foreground">
+								••••{key.length > 4 ? key.slice(-4) : ''}
+							</code>
 						</div>
-					{/each}
-				</div>{/if}
-		{:else}<p class="muted">No quota pools reported.</p>{/each}
-		{#if error}<p role="alert">{error}</p>{/if}
-		<Button
-			class="self-start"
-			onclick={(e) => {
-				if (e.currentTarget.closest('form')?.reportValidity()) stage();
-			}}
+						<div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+							{#each policy?.providers ?? [] as p (p)}<ProviderBadge provider={p} />{:else}
+								<span>Any provider</span>{/each}
+							{#if policy?.models?.length}<span class="truncate">
+									· {policy.models.join(', ')}
+								</span>{/if}
+							{#if policy?.daybreak}<Badge variant="outline">Daybreak</Badge>{/if}
+							{#if policy?.quota && Object.keys(policy.quota).length}<Badge variant="outline">
+									Capped
+								</Badge>{/if}
+						</div>
+					</div>
+					<div class="flex items-center gap-1">
+						<Button variant="ghost" size="icon-sm" aria-label="Copy key" onclick={() => copy(key)}>
+							<Copy />
+						</Button>
+						<Button variant="outline" size="sm" onclick={() => edit(key)}>Edit policy</Button>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="text-muted-foreground hover:text-destructive"
+							aria-label="Delete key"
+							onclick={async () => {
+								if (
+									await ask({
+										title: 'Delete this key?',
+										body: 'Clients using it lose access once you save.',
+										action: 'Delete key'
+									})
+								)
+									write(
+										keys.filter((k) => k !== key),
+										changeClientKey(policies, key)
+									);
+							}}
+						>
+							<Trash2 />
+						</Button>
+					</div>
+				</div>
+			{/each}
+		</div>
+	{:else}
+		<div
+			class="grid place-items-center gap-2 rounded-xl border border-dashed py-10 text-muted-foreground"
 		>
-			Stage key
-		</Button>
-	</div>
-{:else}
-	<div class="between">
-		<h2>{keys.length} client {keys.length === 1 ? 'key' : 'keys'}</h2>
-		<Button onclick={() => edit()}>Add key</Button>
-	</div>
-	{#each keys as key, i (key)}
-		{const policy = $derived(policies.find((p) => p.key === key))}
-		<div class="row between">
-			<div>
-				<h3>{local(key) || policy?.name || 'Key ' + (i + 1)}</h3>
-				<code>••••{key.length > 4 ? key.slice(-4) : ''}</code> · {policy?.providers?.join(', ') ||
-					'All providers'}
-			</div>
-			<div class="line">
-				<button type="button" onclick={() => copy(key)}>Copy</button><button
-					type="button"
-					onclick={() => edit(key)}
-				>
-					Edit policy
-				</button>
+			<KeyRound class="size-5" />No client keys yet
+		</div>
+	{/if}
+</div>
+
+<Editor
+	open={!!draft}
+	title={original ? 'Edit key' : 'New key'}
+	onclose={() => (draft = undefined)}
+	onsubmit={stage}
+>
+	{#if draft}
+		<div class="field">
+			<label for="client-key">Client key</label>
+			<div class="flex gap-2">
+				<Input
+					id="client-key"
+					required
+					type={show ? 'text' : 'password'}
+					bind:value={draft.key}
+					class="font-mono"
+				/>
 				<Button
-					variant="destructive"
+					variant="outline"
+					size="icon"
+					aria-label={show ? 'Hide key' : 'Show key'}
+					onclick={() => (show = !show)}
+				>
+					{#if show}<EyeOff />{:else}<Eye />{/if}
+				</Button>
+				<Button
+					variant="outline"
+					size="icon"
+					aria-label="Copy key"
+					onclick={() => draft && copy(draft.key)}
+				>
+					<Copy />
+				</Button>
+				<Button
+					variant="outline"
 					onclick={() => {
-						if (confirm('Delete this key and its policy?'))
-							write(
-								keys.filter((k) => k !== key),
-								changeClientKey(policies, key)
-							);
+						if (draft) {
+							draft.key = generate();
+							show = true;
+						}
 					}}
 				>
-					Delete
+					<RefreshCw />{original ? 'Rotate' : 'Generate'}
 				</Button>
 			</div>
+			<div class="flex items-center gap-2 text-xs font-normal text-muted-foreground">
+				<span class="flex gap-0.5" aria-hidden="true">
+					{#each [1, 2, 3] as n (n)}<span
+							class={[
+								'h-1 w-6 rounded-full',
+								n > strength
+									? 'bg-muted'
+									: strength === 1
+										? 'bg-destructive'
+										: strength === 2
+											? 'bg-warning'
+											: 'bg-primary'
+							]}
+						></span>{/each}
+				</span>
+				{['', 'Weak key', 'Fair key', 'Strong key'][strength]}
+			</div>
 		</div>
-	{/each}{/if}
+		<div class="grid gap-4 sm:grid-cols-2">
+			<label class="field"><span>Policy name</span><Input bind:value={draft.name} /></label>
+			<label class="field">
+				<span>Nickname on this device</span><Input bind:value={label} placeholder="Optional" />
+			</label>
+		</div>
+		<label class="flex items-center justify-between gap-4 text-sm font-medium">
+			Allow Daybreak
+			<Switch bind:checked={draft.daybreak} />
+		</label>
+		<fieldset class="grid gap-2">
+			<legend class="mb-2 text-sm font-medium">Providers</legend>
+			<div class="flex flex-wrap gap-1.5">
+				<Toggle
+					variant="outline"
+					size="sm"
+					pressed={!draft.providers.length}
+					onPressedChange={() => {
+						if (draft) draft.providers = [];
+					}}
+				>
+					Any provider
+				</Toggle>
+				{#each providers as p (p)}<Toggle
+						variant="outline"
+						size="sm"
+						class="capitalize"
+						pressed={draft.providers.includes(p)}
+						onPressedChange={() => toggle(p)}
+					>
+						{p}
+					</Toggle>{/each}
+			</div>
+			<div class="flex gap-2">
+				<Input
+					aria-label="Other provider"
+					placeholder="Other provider"
+					bind:value={custom}
+					onkeydown={(e) => {
+						if (e.key === 'Enter') {
+							e.preventDefault();
+							addCustom();
+						}
+					}}
+				/>
+				<Button variant="outline" disabled={!custom.trim()} onclick={addCustom}>Add</Button>
+			</div>
+		</fieldset>
+		<div class="field">
+			<label for="key-models">Models</label>
+			<div class="flex flex-wrap gap-2">
+				<Input
+					id="key-models"
+					class="min-w-48 flex-1 font-mono"
+					placeholder="Any model, or patterns like gpt-*"
+					bind:value={models}
+				/>
+				{#if catalog}<Choice
+						label="Add model"
+						placeholder="Add model"
+						value=""
+						options={catalog.options(draft.providers)}
+						onchange={(v) => (models = [models, v].filter(Boolean).join(', '))}
+					/>{/if}
+			</div>
+		</div>
+		<section class="grid gap-3">
+			<h3>Quota caps</h3>
+			{#each pools as pid (pid)}
+				{const pool = $derived(usage.flatMap((g) => g.pools).find((p) => p.id === pid))}
+				<div class="grid gap-3 rounded-lg border p-3">
+					<div class="flex items-center gap-2 text-sm font-medium">
+						<ProviderBadge provider={pool?.provider || pid.split('/')[0]} />
+						{#if pid.includes('/')}<span>{pid.slice(pid.indexOf('/') + 1)}</span>{/if}
+					</div>
+					{#if pool && !pool.cappable}<p class="text-sm text-muted-foreground">
+							{pool.reason || 'This pool reports no quota.'}
+						</p>{:else}
+						{#each windows as w (w)}
+							{const reading = $derived(pool?.windows.find((row) => row.window === w))}
+							{const cap = $derived(draft.caps[pid]?.[w] ?? '')}
+							<div class="grid grid-cols-[minmax(0,1fr)_7rem] items-end gap-3">
+								{#if reading?.consumed !== undefined}<Meter
+										label={names[w]}
+										used={reading.consumed}
+										reset={reading.reset}
+										cap={cap === '' ? null : Number(cap)}
+									/>{:else}<span class="self-center text-xs font-medium">{names[w]}</span>{/if}
+								<label class="relative">
+									<span class="sr-only">{names[w]} cap</span>
+									<Input
+										type="number"
+										min="0"
+										max="100"
+										step="any"
+										class="pr-7 text-right"
+										placeholder="No cap"
+										value={cap}
+										oninput={(e) => {
+											if (draft)
+												draft.caps[pid] = { ...draft.caps[pid], [w]: e.currentTarget.value };
+										}}
+									/>
+									<span class="absolute top-1.5 right-2.5 text-sm text-muted-foreground">%</span>
+								</label>
+							</div>
+						{/each}
+					{/if}
+				</div>
+			{:else}<p class="text-sm text-muted-foreground">No quota pools reported</p>{/each}
+		</section>
+		{#if error}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
+	{/if}
+	{#snippet footer()}
+		<Button type="submit">{original ? 'Update key' : 'Add key'}</Button>
+		<Button variant="outline" onclick={() => (draft = undefined)}>Cancel</Button>
+	{/snippet}
+</Editor>

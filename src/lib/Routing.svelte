@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { ArrowUp, ArrowDown, GripVertical } from '@lucide/svelte';
+	import { ArrowUp, ArrowDown, GripVertical, ChevronRight } from '@lucide/svelte';
+	import Choice from './Choice.svelte';
+	import ProviderBadge from './ProviderBadge.svelte';
+	import { Input } from './components/ui/input';
+	import { Switch } from './components/ui/switch';
+	import { Checkbox } from './components/ui/checkbox';
+	import { Badge } from './components/ui/badge';
+	import * as Collapsible from './components/ui/collapsible';
 	import { routingApi, buildRoutingBoard } from '@/services/api/routing';
 	import { readNativeHarness } from '@/services/api/policies';
 	import { guardConfigConnection } from '@/services/api/configValue';
@@ -121,7 +128,7 @@
 </script>
 
 <form
-	class="stack"
+	class="grid gap-6"
 	onsubmit={(e) => {
 		e.preventDefault();
 		void run(async () => {
@@ -131,55 +138,69 @@
 	}}
 >
 	{#if review}
-		<h2>Review changes</h2>
-		{#each review.changes as c, i (i)}<div class="row">
-				{c.kind === 'setting' ? c.field : members.get(c.memberKey)?.name + ' · ' + c.kind} · {String(
-					c.from ?? 'Default'
-				)} → {String(c.to ?? 'Default')}
-			</div>{/each}
-		{#if changed}<h3>Native harness</h3>
-			<pre>{JSON.stringify(harnessMap(rows), null, 2)}</pre>{/if}
+		<section class="grid gap-3">
+			<h2>Review changes</h2>
+			<div class="rows rounded-xl bg-card text-sm ring-1 ring-foreground/10">
+				{#each review.changes as c, i (i)}<div class="flex flex-wrap gap-x-3 px-4 py-2.5">
+						<span class="font-medium">
+							{c.kind === 'setting' ? c.field : members.get(c.memberKey)?.name + ' · ' + c.kind}
+						</span>
+						<span class="text-muted-foreground">
+							{String(c.from ?? 'Default')} →
+							<span class="text-foreground">{String(c.to ?? 'Default')}</span>
+						</span>
+					</div>{/each}
+			</div>
+			{#if changed}<h3>Native harness</h3>
+				<pre class="rounded-xl bg-card p-4 text-xs ring-1 ring-foreground/10">{JSON.stringify(
+						harnessMap(rows),
+						null,
+						2
+					)}</pre>{/if}
+		</section>
 	{:else}
-		<div class="grid gap-4 sm:grid-cols-2">
-			<label>
-				Model<select bind:value={model}>
-					<option value="">
-						All models
-					</option>{#each collectModelOptions(board, catalog) as option (option)}<option>
-							{option}
-						</option>{/each}
-				</select>
-			</label>
-			<label>
-				Strategy<select bind:value={draft.settings.strategy}>
-					{#each ROUTING_STRATEGIES as strategy (strategy)}<option>{strategy}</option>{/each}
-				</select>
-			</label>
-			<label>
-				Request retries<input
-					type="number"
-					min="0"
-					required
-					bind:value={draft.settings.requestRetry}
+		<section
+			class="grid gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:grid-cols-2 lg:grid-cols-4"
+		>
+			<div class="field">
+				<label for="routing-model">Preview model</label>
+				<Choice
+					id="routing-model"
+					class="w-full"
+					bind:value={model}
+					options={[{ value: '', label: 'All models' }, ...collectModelOptions(board, catalog)]}
 				/>
-			</label>
-			<label>
-				Max retry credentials<input
-					type="number"
-					min="0"
-					required
-					bind:value={draft.settings.maxRetryCredentials}
+			</div>
+			<div class="field">
+				<label for="routing-strategy">Strategy</label>
+				<Choice
+					id="routing-strategy"
+					class="w-full"
+					bind:value={draft.settings.strategy}
+					options={[...ROUTING_STRATEGIES]}
 				/>
+			</div>
+			<label class="field">
+				<span>Request retries</span>
+				<Input type="number" min="0" required bind:value={draft.settings.requestRetry} />
 			</label>
-		</div>
-		<label class="line">
-			<input type="checkbox" bind:checked={draft.settings.sessionAffinity} />Session affinity
-		</label>
+			<label class="field">
+				<span>Max retry accounts</span>
+				<Input type="number" min="0" required bind:value={draft.settings.maxRetryCredentials} />
+			</label>
+			<label class="flex items-center gap-3 text-sm font-medium sm:col-span-2 lg:col-span-4">
+				<Switch
+					bind:checked={
+						() => !!draft.settings.sessionAffinity, (v) => (draft.settings.sessionAffinity = v)
+					}
+				/>Keep a session on the same account
+			</label>
+		</section>
 		{#snippet gap(index: number)}
 			{#if drag}
 				<section
 					aria-label="New tier"
-					class="rounded-md border border-dashed py-2 text-center"
+					class="rounded-xl border-2 border-dashed border-primary/40 py-3 text-center text-sm text-muted-foreground"
 					ondragover={(e) => e.preventDefault()}
 					ondrop={(e) => {
 						e.preventDefault();
@@ -187,107 +208,153 @@
 						drag = '';
 					}}
 				>
-					New tier
+					Drop here for a new tier
 				</section>
 			{/if}
 		{/snippet}
-		{@render gap(0)}
-		{#each preview.tiers as tier, i (tier.tierId)}
-			<section
-				ondragover={(e) => e.preventDefault()}
-				ondrop={(e) => {
-					e.preventDefault();
-					draft.tiers = moveMember(draft.tiers, drag, { kind: 'tier', tierId: tier.tierId });
-				}}
-				aria-label={'Tier ' + (i + 1)}
+		<div class="grid gap-3">
+			{@render gap(0)}
+			{#each preview.tiers as tier, i (tier.tierId)}
+				<section
+					class="rounded-xl bg-card ring-1 ring-foreground/10"
+					ondragover={(e) => e.preventDefault()}
+					ondrop={(e) => {
+						e.preventDefault();
+						draft.tiers = moveMember(draft.tiers, drag, { kind: 'tier', tierId: tier.tierId });
+					}}
+					aria-label={'Tier ' + (i + 1)}
+				>
+					<header class="flex items-center gap-2 border-b px-4 py-2.5">
+						<h2 class="text-sm">{i === 0 ? 'Primary' : 'Backup ' + i}</h2>
+						{#if tier.state !== 'active'}<Badge variant="secondary" class="capitalize">
+								{tier.state}
+							</Badge>{/if}
+					</header>
+					<div class="rows">
+						{#each tier.members as row (row.key)}
+							{const member = $derived(members.get(row.key)!)}
+							<div
+								class="flex flex-wrap items-center gap-3 px-4 py-2.5"
+								draggable={!member.locked}
+								ondragstart={() => (drag = row.key)}
+								ondragend={() => (drag = '')}
+								role="group"
+								aria-label={member.name}
+							>
+								<GripVertical
+									class={[
+										'size-4 text-muted-foreground',
+										member.locked ? 'invisible' : 'cursor-grab'
+									]}
+								/>
+								<ProviderBadge provider={member.family} />
+								<div class="grid min-w-0 flex-1">
+									<span class="truncate font-medium">{member.name}</span>
+									<span class="text-xs text-muted-foreground">
+										<span class={row.state === 'serving' ? 'text-primary' : 'capitalize'}>
+											{row.state}
+										</span>{row.share !== null ? ' · ' + row.share.toFixed(1) + '% of traffic' : ''}
+									</span>
+								</div>
+								{#if !member.locked}<div class="flex items-center gap-1">
+										{#each member.weights as slot (slot.index)}
+											<label class="flex items-center gap-2 text-xs text-muted-foreground">
+												Weight{member.weights.length > 1 ? ' ' + slot.label : ''}
+												<Input
+													class="w-20"
+													type="number"
+													min="1"
+													max="1000000"
+													placeholder="1"
+													value={draft.weights[row.key]?.[slot.index] ?? ''}
+													oninput={(e) =>
+														(draft.weights[row.key][slot.index] = e.currentTarget.value
+															? Number(e.currentTarget.value)
+															: null)}
+												/>
+											</label>
+										{/each}
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-label={'Move ' + member.name + ' up'}
+											disabled={!canStepMember(draft.tiers, row.key, 'up')}
+											onclick={() => (draft.tiers = stepMember(draft.tiers, row.key, 'up'))}
+										>
+											<ArrowUp />
+										</Button>
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-label={'Move ' + member.name + ' down'}
+											disabled={!canStepMember(draft.tiers, row.key, 'down')}
+											onclick={() => (draft.tiers = stepMember(draft.tiers, row.key, 'down'))}
+										>
+											<ArrowDown />
+										</Button>
+									</div>{/if}
+							</div>
+						{/each}
+					</div>
+				</section>
+				{@render gap(i + 1)}{:else}
+				<div class="grid place-items-center gap-3 rounded-xl border border-dashed py-12">
+					<p class="text-muted-foreground">No accounts to route</p>
+					<Button href="#/oauth">Sign in to a provider</Button>
+				</div>{/each}
+		</div>
+		<Collapsible.Root id="harness" open={edit} class="rounded-xl bg-card ring-1 ring-foreground/10">
+			<Collapsible.Trigger
+				class="group flex w-full items-center gap-2 px-4 py-3 text-left font-semibold hover:text-primary"
 			>
-				<h2>{i === 0 ? 'Primary' : 'Backup ' + i} · {tier.state}</h2>
-				{#each tier.members as row (row.key)}
-					{const member = $derived(members.get(row.key)!)}
-					<div
-						class="row between"
-						draggable={!member.locked}
-						ondragstart={() => (drag = row.key)}
-						ondragend={() => (drag = '')}
-						role="group"
-						aria-label={member.name}
-					>
-						<div>
-							<h3 class="line"><GripVertical size={16} />{member.name}</h3>
-							<small>
-								{member.family} · {row.state}
-								{row.share !== null ? ' · ' + row.share.toFixed(1) + '%' : ''}
-							</small>
+				<ChevronRight class="size-4 transition-transform group-data-[state=open]:rotate-90" />
+				Native harness
+			</Collapsible.Trigger>
+			<Collapsible.Content class="rows border-t">
+				{#each rows as row (row.provider)}
+					<div class="grid gap-2 px-4 py-3">
+						<div class="flex flex-wrap items-center justify-between gap-3">
+							<label for={'harness-' + row.provider} class="font-medium capitalize">
+								{row.provider}
+							</label>
+							<Choice
+								id={'harness-' + row.provider}
+								class="w-48"
+								value={!row.restricted ? 'all' : row.allowed.length ? 'some' : 'none'}
+								options={[
+									{ value: 'all', label: 'Unrestricted' },
+									{ value: 'some', label: 'Selected formats' },
+									{ value: 'none', label: 'Blocked' }
+								]}
+								onchange={(v) => {
+									row.restricted = v !== 'all';
+									row.allowed = v === 'none' ? [] : [...formats];
+								}}
+							/>
 						</div>
-						{#if !member.locked}<div class="line">
-								{#each member.weights as slot (slot.index)}
-									<label class="w-24">
-										Weight {member.weights.length > 1 ? slot.label : ''}<input
-											type="number"
-											min="1"
-											max="1000000"
-											placeholder="1"
-											value={draft.weights[row.key]?.[slot.index] ?? ''}
-											oninput={(e) =>
-												(draft.weights[row.key][slot.index] = e.currentTarget.value
-													? Number(e.currentTarget.value)
-													: null)}
-										/>
-									</label>
-								{/each}
-								<button
-									type="button"
-									aria-label={'Move ' + member.name + ' up'}
-									disabled={!canStepMember(draft.tiers, row.key, 'up')}
-									onclick={() => (draft.tiers = stepMember(draft.tiers, row.key, 'up'))}
-								>
-									<ArrowUp size={16} />
-								</button>
-								<button
-									type="button"
-									aria-label={'Move ' + member.name + ' down'}
-									disabled={!canStepMember(draft.tiers, row.key, 'down')}
-									onclick={() => (draft.tiers = stepMember(draft.tiers, row.key, 'down'))}
-								>
-									<ArrowDown size={16} />
-								</button>
+						{#if row.restricted && row.allowed.length}<div class="flex flex-wrap gap-4">
+								{#each formats as format (format)}<label class="flex items-center gap-2 text-sm">
+										<Checkbox
+											checked={row.allowed.includes(format)}
+											onCheckedChange={(v) =>
+												(row.allowed = v
+													? [...row.allowed, format]
+													: row.allowed.filter((f) => f !== format))}
+										/>{format}
+									</label>{/each}
 							</div>{/if}
 					</div>
 				{/each}
-			</section>
-			{@render gap(i + 1)}{:else}<a href="#/auth-files">Add an account</a>{/each}
-		<details id="harness" open={edit}>
-			<summary>Native harness</summary>
-			{#each rows as row (row.provider)}
-				<div class="row stack">
-					<label>
-						{row.provider}<select
-							value={!row.restricted ? 'all' : row.allowed.length ? 'some' : 'none'}
-							onchange={(e) => {
-								const v = e.currentTarget.value;
-								row.restricted = v !== 'all';
-								row.allowed = v === 'none' ? [] : [...formats];
-							}}
-						>
-							<option value="all">Unrestricted</option><option value="some">
-								Selected formats
-							</option><option value="none">Blocked</option>
-						</select>
-					</label>
-					{#if row.restricted}<div class="line">
-							{#each formats as format (format)}<label class="line">
-									<input type="checkbox" bind:group={row.allowed} value={format} />{format}
-								</label>{/each}
-						</div>{/if}
-				</div>
-			{/each}
-		</details>
+			</Collapsible.Content>
+		</Collapsible.Root>
 	{/if}
-	{#if session.dirty}<div class="actions line">
+	{#if session.dirty}<div class="savebar">
 			<Button type="submit" disabled={busy}>
 				{review ? 'Apply changes' : 'Review changes'}
-			</Button>{#if review}<button type="button" onclick={() => (review = undefined)}>
-					Edit
-				</button>{/if}<button type="button" onclick={() => run(load)}>Discard and reload</button>
+			</Button>{#if review}<Button variant="outline" onclick={() => (review = undefined)}>
+					Back to editing
+				</Button>{/if}<Button variant="ghost" class="ml-auto" onclick={() => run(load)}>
+				Discard changes
+			</Button>
 		</div>{/if}
 </form>

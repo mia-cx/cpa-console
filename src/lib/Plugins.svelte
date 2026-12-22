@@ -22,7 +22,17 @@
 	import { t } from './navigation';
 	import { session, run, notify, loadPlugins, canLeave } from './session.svelte';
 	import { Button } from './components/ui/button';
+	import { Input } from './components/ui/input';
+	import { Textarea } from './components/ui/textarea';
+	import { Switch } from './components/ui/switch';
+	import { Badge } from './components/ui/badge';
+	import * as ToggleGroup from './components/ui/toggle-group';
+	import { Search, List, LayoutGrid, Puzzle, Trash2 } from '@lucide/svelte';
+	import Choice from './Choice.svelte';
+	import Editor from './Editor.svelte';
+	import { pageActions, ask } from './ui.svelte';
 	let { shop }: { shop: boolean } = $props();
+	pageActions(actions);
 	let search = $state(''),
 		cards = $state(readStoreLayout() === 'cards'),
 		draft = $state<PluginConfigDraft>(),
@@ -69,7 +79,14 @@
 		if (!isOfficialPlugin(p)) {
 			const token = getPluginConfirmToken(p);
 			if (prompt('Type ' + token + ' to install this third-party plugin.') !== token) return;
-		} else if (!confirm('Install ' + p.name + ' ' + (version || p.version) + '?')) return;
+		} else if (
+			!(await ask({
+				title: 'Install ' + p.name + ' ' + (version || p.version) + '?',
+				action: p.installed ? 'Reinstall' : 'Install',
+				destructive: false
+			}))
+		)
+			return;
 		busy = true;
 		try {
 			const result = await store.install(p.id, { sourceId: p.sourceId, version });
@@ -83,20 +100,61 @@
 	}
 </script>
 
-<div class="stack">
+{#snippet actions()}
+	<nav class="inline-flex rounded-lg bg-muted p-0.5" aria-label="Plugins">
+		{#each [['Installed', false], ['Store', true]] as const as [name, store] (name)}
+			<a
+				data-slot="tab"
+				href={store ? '#/plugins?view=store' : '#/plugins'}
+				aria-current={shop === store ? 'page' : undefined}
+				class="rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current]:bg-background aria-[current]:text-foreground aria-[current]:shadow-sm"
+			>
+				{name}
+			</a>
+		{/each}
+	</nav>
+{/snippet}
+
+{#snippet logo(src: string | undefined)}
+	{#if src}<img
+			width="32"
+			height="32"
+			class="size-8 rounded-md"
+			src={resolvePluginAssetURL(src, session.base)}
+			alt=""
+		/>
+	{:else}<span class="grid size-8 place-items-center rounded-md bg-muted text-muted-foreground">
+			<Puzzle class="size-4" />
+		</span>{/if}
+{/snippet}
+
+<Editor
+	open={!!(item && draft)}
+	title={item ? getPluginTitle(item) : ''}
+	onclose={() => {
+		if (canLeave()) {
+			draft = undefined;
+			item = undefined;
+		}
+	}}
+	onsubmit={() => run(save, 'Plugin saved')}
+>
 	{#if item && draft}
-		<h2>{getPluginTitle(item)}</h2>
-		<label class="line">
-			<input
-				type="checkbox"
-				bind:checked={draft.enabled}
-				onchange={() => {
-					if (draft) draft.enabledTouched = true;
+		<label class="flex items-center justify-between gap-4 text-sm font-medium">
+			Enabled
+			<Switch
+				checked={!!draft.enabled}
+				onCheckedChange={(v) => {
+					if (draft) {
+						draft.enabled = v;
+						draft.enabledTouched = true;
+					}
 				}}
-			/>Enabled
+			/>
 		</label>
-		<label>
-			Priority<input
+		<label class="field">
+			<span>Priority</span>
+			<Input
 				value={draft.priority}
 				oninput={(e) => {
 					if (draft) {
@@ -107,182 +165,237 @@
 			/>
 		</label>
 		{#each item.configFields as f (f.name)}
-			<label class={f.type === 'boolean' ? 'line' : ''}>
-				{f.name}
-				{#if f.type === 'boolean'}<input
-						type="checkbox"
+			{#if f.type === 'boolean'}<label class="flex items-start justify-between gap-4 text-sm">
+					<span class="grid gap-0.5">
+						<span class="font-medium">{f.name}</span>
+						{#if f.description}<span class="text-xs text-muted-foreground">
+								{f.description}
+							</span>{/if}
+					</span>
+					<Switch
 						checked={!!draft.values[f.name]}
-						onchange={(e) => {
+						onCheckedChange={(v) => {
 							if (draft) {
 								draft.touchedFields[f.name] = true;
-								draft.values[f.name] = e.currentTarget.checked;
+								draft.values[f.name] = v;
 							}
 						}}
 					/>
-				{:else if f.type === 'enum'}<select
-						value={String(draft.values[f.name])}
-						onchange={(e) => {
-							if (draft) {
-								draft.touchedFields[f.name] = true;
-								draft.values[f.name] = e.currentTarget.value;
-							}
-						}}
-					>
-						<option value="">Default</option>{#each f.enumValues as v (v)}<option>
-								{v}
-							</option>{/each}
-					</select>
-				{:else}<textarea
-						rows={['array', 'object'].includes(f.type) ? 6 : 1}
-						value={String(draft.values[f.name])}
-						oninput={(e) => {
-							if (draft) {
-								draft.touchedFields[f.name] = true;
-								draft.values[f.name] = e.currentTarget.value;
-							}
-						}}></textarea>{/if}
-				<small>{f.description}</small>
-			</label>
+				</label>
+			{:else}<div class="field">
+					<label for={'plugin-' + f.name}>{f.name}</label>
+					{#if f.type === 'enum'}<Choice
+							id={'plugin-' + f.name}
+							class="w-full"
+							value={String(draft.values[f.name] ?? '')}
+							options={[{ value: '', label: 'Default' }, ...f.enumValues.map(String)]}
+							onchange={(v) => {
+								if (draft) {
+									draft.touchedFields[f.name] = true;
+									draft.values[f.name] = v;
+								}
+							}}
+						/>
+					{:else}<Textarea
+							id={'plugin-' + f.name}
+							rows={['array', 'object'].includes(f.type) ? 6 : 1}
+							class={['array', 'object'].includes(f.type) ? 'font-mono text-xs' : ''}
+							value={String(draft.values[f.name])}
+							oninput={(e) => {
+								if (draft) {
+									draft.touchedFields[f.name] = true;
+									draft.values[f.name] = e.currentTarget.value;
+								}
+							}}
+						/>{/if}
+					{#if f.description}<span class="text-xs font-normal text-muted-foreground">
+							{f.description}
+						</span>{/if}
+				</div>{/if}
 		{/each}
-		<div class="line">
-			<Button onclick={() => run(save)}>Save plugin</Button><button
-				onclick={() => {
-					if (canLeave()) {
-						draft = undefined;
-						item = undefined;
-					}
-				}}
-			>
-				Cancel
-			</button>
-		</div>
-	{:else}
-		<div class="line">
-			<a href="#/plugins" aria-current={!shop ? 'page' : undefined}>Installed</a><a
-				href="#/plugins?view=store"
-				aria-current={shop ? 'page' : undefined}
-			>
-				Store
-			</a>
-			<input
-				class="min-w-40 flex-1"
+	{/if}
+	{#snippet footer()}
+		<Button type="submit">Save plugin</Button>
+		<Button
+			variant="outline"
+			onclick={() => {
+				if (canLeave()) {
+					draft = undefined;
+					item = undefined;
+				}
+			}}
+		>
+			Cancel
+		</Button>
+	{/snippet}
+</Editor>
+
+<div class="grid gap-4">
+	<div class="toolbar">
+		<div class="relative min-w-48 flex-1">
+			<Search class="absolute top-2 left-2.5 size-4 text-muted-foreground" />
+			<Input
+				class="pl-8"
 				aria-label="Search plugins"
 				type="search"
 				placeholder="Search plugins"
 				bind:value={search}
-			/><button
-				onclick={() => {
-					cards = !cards;
-					writeStoreLayout(cards ? 'cards' : 'list');
-				}}
-			>
-				{cards ? 'List' : 'Cards'}
-			</button>
+			/>
 		</div>
-		{#if shop}<select aria-label="Source" bind:value={source}>
-				<option value="">
-					All sources
-				</option>{#each [...new Set(data?.plugins.map((p) => p.sourceId))] as id (id)}<option>
-						{id}
-					</option>{/each}
-			</select>
-			{#each data?.sourceErrors ?? [] as e, i (i)}<p role="alert">{e.message}</p>{/each}{/if}
-		<div class={cards ? 'cards' : ''}>
-			{#if shop}
-				{#each data?.plugins.filter((p) => (!source || p.sourceId === source) && matches(p.name, p.id, p.description, p.repository)) ?? [] as p (p.storeId)}
-					<article class="row stack">
-						<div class="between">
-							<h3 class="line">
-								{#if p.logo}<img
-										width="24"
-										height="24"
-										src={resolvePluginAssetURL(p.logo, session.base)}
-										alt=""
-									/>{/if}{p.name || p.id}
-							</h3>
-							{p.version} · {p.sourceName || p.sourceId}
+		{#if shop}<Choice
+				label="Source"
+				bind:value={source}
+				options={[
+					{ value: '', label: 'All sources' },
+					...new Set(data?.plugins.map((p) => p.sourceId))
+				]}
+			/>{/if}
+		<ToggleGroup.Root
+			type="single"
+			variant="outline"
+			aria-label="Layout"
+			bind:value={
+				() => (cards ? 'cards' : 'list'),
+				(v) => {
+					if (v) {
+						cards = v === 'cards';
+						writeStoreLayout(cards ? 'cards' : 'list');
+					}
+				}
+			}
+		>
+			<ToggleGroup.Item value="list" aria-label="List"><List /></ToggleGroup.Item>
+			<ToggleGroup.Item value="cards" aria-label="Cards"><LayoutGrid /></ToggleGroup.Item>
+		</ToggleGroup.Root>
+	</div>
+	{#if shop}{#each data?.sourceErrors ?? [] as e, i (i)}<p
+				role="alert"
+				class="text-sm text-destructive"
+			>
+				{e.message}
+			</p>{/each}{/if}
+	<div class={cards ? 'cards' : 'rows rounded-xl bg-card ring-1 ring-foreground/10'}>
+		{#if shop}
+			{#each data?.plugins.filter((p) => (!source || p.sourceId === source) && matches(p.name, p.id, p.description, p.repository)) ?? [] as p (p.storeId)}
+				<article
+					class={[
+						'grid content-start gap-3 p-4',
+						cards && 'rounded-xl bg-card ring-1 ring-foreground/10'
+					]}
+				>
+					<div class="flex items-start gap-3">
+						{@render logo(p.logo)}
+						<div class="grid min-w-0 flex-1 gap-0.5">
+							<h3 class="truncate">{p.name || p.id}</h3>
+							<span class="text-xs text-muted-foreground">
+								{p.version} · {p.sourceName || p.sourceId}{p.author
+									? ' · ' + p.author
+									: ''}{p.license ? ' · ' + p.license : ''}
+							</span>
 						</div>
-						<p>{p.description}</p>
-						<div class="line">
-							<a href={buildRepositoryURL(p.repository)}>Repository ↗</a>{p.author}
-							{p.license}
-						</div>
-						{#if supportsPluginVersionSelection(p.installType)}<div class="line">
-								<input
-									class="flex-1"
-									list={'tags' + p.storeId}
-									placeholder="Latest release"
-									aria-label="Release tag"
-									bind:value={versions[p.storeId]}
-								/><datalist id={'tags' + p.storeId}>
-									{#each tags[p.storeId] ?? [] as tag (tag)}<option value={tag}></option>{/each}
-								</datalist><button
-									onclick={() =>
-										run(async () => {
-											tags[p.storeId] = (await fetchPluginReleaseVersions(p.repository)).map(
-												(r) => r.tagName
-											);
-										})}
-								>
-									Fetch versions
-								</button>
-							</div>{/if}
-						<Button class="self-start" disabled={busy} onclick={() => run(() => install(p))}>
-							{p.updateAvailable ? 'Update' : p.installed ? 'Reinstall' : 'Install'}
-						</Button>
-					</article>
-				{:else}<p>No matching plugins</p>{/each}
-			{:else}
-				{#each session.plugins.filter((p) => matches(getPluginTitle(p), p.id)) as p (p.id)}
-					<article class="row between">
-						<div>
-							<h3 class="line">
-								{#if p.logo}<img
-										width="24"
-										height="24"
-										src={resolvePluginAssetURL(p.logo, session.base)}
-										alt=""
-									/>{/if}{getPluginTitle(p)}
-							</h3>
-							<span class="muted">{p.metadata?.version || ''} {p.metadata?.author || ''}</span>
-							{#if p.metadata?.githubRepository}<a
-									href={buildRepositoryURL(p.metadata.githubRepository)}
-								>
-									Repository ↗
-								</a>{/if}
-						</div>
-						<div class="line">
-							<button onclick={() => run(() => edit(p))}>Edit</button><button
+						{#if p.updateAvailable}<Badge>Update</Badge>{:else if p.installed}<Badge
+								variant="secondary"
+							>
+								Installed
+							</Badge>{/if}
+					</div>
+					{#if p.description}<p class="text-sm text-muted-foreground">{p.description}</p>{/if}
+					<div class="flex flex-wrap items-center gap-2">
+						{#if supportsPluginVersionSelection(p.installType)}
+							<Input
+								class="w-40"
+								list={'tags' + p.storeId}
+								placeholder="Latest release"
+								aria-label="Release tag"
+								bind:value={versions[p.storeId]}
+							/><datalist id={'tags' + p.storeId}>
+								{#each tags[p.storeId] ?? [] as tag (tag)}<option value={tag}></option>{/each}
+							</datalist>
+							<Button
+								variant="ghost"
+								size="sm"
 								onclick={() =>
 									run(async () => {
-										await api.updateEnabled(p.id, !p.enabled);
-										await loadPlugins();
+										tags[p.storeId] = (await fetchPluginReleaseVersions(p.repository)).map(
+											(r) => r.tagName
+										);
 									})}
 							>
-								{p.enabled ? 'Disable' : 'Enable'}
-							</button><Button
-								variant="destructive"
-								onclick={() => {
-									if (confirm('Delete ' + getPluginTitle(p) + '?'))
-										void run(async () => {
-											await api.deletePlugin(p.id);
-											await loadPlugins();
-										});
-								}}
-							>
-								Delete
+								Load versions
 							</Button>
+						{/if}
+						<a
+							class="text-sm"
+							href={buildRepositoryURL(p.repository)}
+							target="_blank"
+							rel="noreferrer"
+						>
+							Repository
+						</a>
+						<Button class="ml-auto" size="sm" disabled={busy} onclick={() => run(() => install(p))}>
+							{p.updateAvailable ? 'Update' : p.installed ? 'Reinstall' : 'Install'}
+						</Button>
+					</div>
+				</article>
+			{:else}<p class="p-4 text-muted-foreground">No matching plugins</p>{/each}
+		{:else}
+			{#each session.plugins.filter((p) => matches(getPluginTitle(p), p.id)) as p (p.id)}
+				<article
+					class={[
+						'flex flex-wrap items-center gap-3 p-4',
+						cards && 'rounded-xl bg-card ring-1 ring-foreground/10'
+					]}
+				>
+					{@render logo(p.logo)}
+					<div class="grid min-w-0 flex-1 gap-0.5">
+						<div class="flex items-center gap-2">
+							<h3 class="truncate">{getPluginTitle(p)}</h3>
+							{#if !p.enabled}<Badge variant="secondary">Disabled</Badge>{/if}
 						</div>
-					</article>
-				{:else}<a href="#/plugins?view=store">Browse the store</a>{/each}{/if}
-		</div>{/if}
+						<span class="text-xs text-muted-foreground">
+							{[p.metadata?.version, p.metadata?.author].filter(Boolean).join(' · ')}
+							{#if p.metadata?.githubRepository}· <a
+									href={buildRepositoryURL(p.metadata.githubRepository)}
+									target="_blank"
+									rel="noreferrer"
+								>
+									Repository
+								</a>{/if}
+						</span>
+					</div>
+					<Switch
+						size="sm"
+						aria-label={'Enable ' + getPluginTitle(p)}
+						checked={p.enabled}
+						onCheckedChange={(v) =>
+							run(async () => {
+								await api.updateEnabled(p.id, v);
+								await loadPlugins();
+							})}
+					/>
+					<Button variant="outline" size="sm" onclick={() => run(() => edit(p))}>Edit</Button>
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						class="text-muted-foreground hover:text-destructive"
+						aria-label={'Delete ' + getPluginTitle(p)}
+						onclick={async () => {
+							if (
+								await ask({ title: 'Delete ' + getPluginTitle(p) + '?', action: 'Delete plugin' })
+							)
+								void run(async () => {
+									await api.deletePlugin(p.id);
+									await loadPlugins();
+								});
+						}}
+					>
+						<Trash2 />
+					</Button>
+				</article>
+			{:else}<div class="grid place-items-center gap-3 p-10">
+					<p class="text-muted-foreground">No plugins installed</p>
+					<Button href="#/plugins?view=store">Browse the store</Button>
+				</div>{/each}
+		{/if}
+	</div>
 </div>
-
-<style>
-	a[aria-current] {
-		background: var(--selected);
-		padding: 6px 12px;
-		border-radius: 6px;
-		font-weight: 600;
-	}
-</style>

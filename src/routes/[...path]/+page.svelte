@@ -2,24 +2,36 @@
 	import { page } from '$app/state';
 	import { beforeNavigate, afterNavigate, goto } from '$app/navigation';
 	import { onMount } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
+	import * as Command from '#lib/components/ui/command/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
+	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import {
 		Search,
-		PanelLeft,
 		RefreshCw,
 		LogOut,
 		SquareTerminal,
 		Eye,
 		EyeOff,
-		X
+		X,
+		Sun,
+		Moon
 	} from '@lucide/svelte';
 	import { session, connect, logout, stored, canLeave, refresh } from '#lib/session.svelte.js';
-	import { t, index, route, groups, searchConsole } from '#lib/navigation.js';
+	import { t, index, route, searchConsole } from '#lib/navigation.js';
+	import { header, question } from '#lib/ui.svelte.js';
+	import { quota } from '#lib/quota.svelte.js';
 	import {
 		collectPluginResourceEntries,
 		resolvePluginAssetURL
 	} from '@/features/plugins/pluginResources';
+	import Nav from '#lib/Nav.svelte';
 	import Settings from '#lib/Settings.svelte';
 	import Routing from '#lib/Routing.svelte';
 	import Rules from '#lib/Rules.svelte';
@@ -31,69 +43,44 @@
 	import System from '#lib/System.svelte';
 	import Plugins from '#lib/Plugins.svelte';
 	import Usage from '#lib/Usage.svelte';
+	const themes = [
+		{ value: 'Automatic', label: 'Match device' },
+		{ value: 'Light', label: 'Light' },
+		{ value: 'White', label: 'White' },
+		{ value: 'Dark', label: 'Dark' }
+	];
 	let base = $state(''),
 		key = $state(''),
 		remember = $state(false),
 		reveal = $state(false),
-		theme = $state('Automatic');
-	let collapsed = $state(false),
-		mobile = $state(false),
-		drawer = $state<HTMLDialogElement>(),
-		palette = $state<HTMLDialogElement>(),
+		theme = $state('Automatic'),
+		themeMenu = $state(false);
+	let open = $state(true),
+		palette = $state(false),
 		query = $state(''),
-		searchInput = $state<HTMLInputElement | null>();
-	let last = $state('common');
+		last = $state('common');
+	const dark = new MediaQuery('prefers-color-scheme: dark');
+	// Phone toasts go to the top: at the bottom they would cover the save bar.
+	const phone = new MediaQuery('max-width: 640px');
+	const resolved = $derived(theme === 'Automatic' ? (dark.current ? 'Dark' : 'Light') : theme);
 	const current = $derived(route(page.url.hash, last));
 	const resources = $derived(collectPluginResourceEntries(session.plugins));
 	const resource = $derived(resources.find((p) => p.route === current.raw));
-	const title = $derived(resource?.label ?? (current.source ? 'YAML' : t(current.item.labelKey)));
+	const title = $derived(resource?.label ?? t(current.item.labelKey));
 	const catalog = $derived(index(session.plugins, session.supports));
 	const results = $derived(query ? searchConsole(catalog, query) : catalog.slice(1, 22));
-	let active = $state(0);
-	function toggle() {
-		if (mobile) drawer?.showModal();
-		else {
-			collapsed = !collapsed;
-			localStorage.setItem('collapsed', String(collapsed));
-		}
-	}
-	function search() {
-		query = '';
-		active = 0;
-		palette?.showModal();
-		searchInput?.focus();
-	}
 	function choose(i: number) {
 		const result = results[i];
 		if (!result) return;
-		palette?.close();
+		palette = false;
 		if (result.path) void goto('#' + result.path);
-		else document.querySelector('select')?.focus();
+		else themeMenu = true;
 	}
 	function shortcut(e: KeyboardEvent) {
-		if (!session.connected) return;
-		if (e.metaKey || e.ctrlKey) {
-			if (e.key.toLowerCase() === 'k') {
-				e.preventDefault();
-				search();
-			} else if (e.key.toLowerCase() === 'b') {
-				e.preventDefault();
-				toggle();
-			}
-		}
-		if (palette?.open) {
-			if (e.key === 'Enter') {
-				e.preventDefault();
-				choose(active);
-			}
-			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-				e.preventDefault();
-				active = Math.max(
-					0,
-					Math.min(results.length - 1, active + (e.key === 'ArrowDown' ? 1 : -1))
-				);
-				document.getElementById('hit' + active)?.scrollIntoView({ block: 'nearest' });
-			}
+		if (session.connected && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			query = '';
+			palette = !palette;
 		}
 	}
 	function login() {
@@ -107,14 +94,7 @@
 		const saved = stored();
 		base = saved?.base || localStorage.getItem('cpa.server') || location.origin;
 		theme = localStorage.getItem('cpa.theme') || 'Automatic';
-		collapsed = localStorage.getItem('collapsed') === 'true';
-		const media = matchMedia('(max-width: 860px)');
-		const resize = () => {
-			mobile = media.matches;
-			if (!mobile) drawer?.close();
-		};
-		resize();
-		media.addEventListener('change', resize);
+		open = localStorage.getItem('collapsed') !== 'true';
 		const version = (e: Event) => {
 			const d = (e as CustomEvent).detail;
 			session.version = d.version || session.version;
@@ -136,15 +116,17 @@
 			login();
 		}
 		return () => {
-			media.removeEventListener('change', resize);
 			window.removeEventListener('server-version-update', version);
 			window.removeEventListener('server-plugin-support-update', support);
 			window.removeEventListener('unauthorized', unauthorized);
 		};
 	});
 	$effect(() => {
-		document.documentElement.dataset.theme = theme;
+		document.documentElement.dataset.theme = resolved;
 		localStorage.setItem('cpa.theme', theme);
+	});
+	$effect(() => {
+		if (!session.connected) quota.reports = {};
 	});
 	beforeNavigate((n) => {
 		if (n.willUnload) {
@@ -154,7 +136,7 @@
 		const destination = route(n.to?.url.hash ?? '').path;
 		if (current.path.startsWith('/auth-files/') && current.path === destination) return;
 		if (current.path === '/config' && destination === '/config') {
-			if (session.editingKey && !confirm('Discard unstaged key changes?')) n.cancel();
+			if (session.editingKey && !confirm('Discard unsaved key changes?')) n.cancel();
 			else session.editingKey = false;
 			return;
 		}
@@ -165,8 +147,7 @@
 		}
 	});
 	afterNavigate(() => {
-		drawer?.close();
-		palette?.close();
+		palette = false;
 		session.error = '';
 		if (current.path === '/config') last = current.section;
 	});
@@ -174,68 +155,54 @@
 
 <svelte:window onkeydown={shortcut} />
 <svelte:head><title>{session.connected ? title : 'Connect'} · CPA Console</title></svelte:head>
-{#snippet brand()}<span class="line text-base font-semibold">
-		<SquareTerminal class="text-primary" size={23} />CPA Console
-	</span>{/snippet}
-{#snippet error()}{#if session.error}<div role="alert" class="between py-3 text-destructive">
-			{session.error}<button aria-label="Dismiss error" onclick={() => (session.error = '')}>
-				<X size={16} />
-			</button>
-		</div>{/if}{/snippet}
-{#snippet nav()}
-	<nav>
-		<div class="between mb-4">
-			{@render brand()}{#if mobile}<button aria-label="Close menu" onclick={() => drawer?.close()}>
-					<X size={16} />
-				</button>{/if}
-		</div>
-		{#each groups(session.supports) as group (group.id)}
-			<h2>{t('console.' + group.id)}</h2>
-			{#each group.items as item (item.path)}
-				<a
-					href={'#' + item.path}
-					aria-current={!resource && current.item.path === item.path ? 'page' : undefined}
-				>
-					{t(item.labelKey)}{#if item.path === '/auth-files'}<span>
-							{session.files.length}
-						</span>{/if}
-				</a>
-			{/each}
-		{/each}
-		{#each resources as p (p.route)}<a
-				href={'#' + p.route}
-				aria-current={resource === p ? 'page' : undefined}
+{#snippet error()}
+	{#if session.error}
+		<div
+			role="alert"
+			class="mb-6 flex items-start justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+		>
+			<span class="py-1">{session.error}</span>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+				aria-label="Dismiss error"
+				onclick={() => (session.error = '')}
 			>
-				{#if p.pluginLogo}<img
-						alt=""
-						class="size-5"
-						src={resolvePluginAssetURL(p.pluginLogo, session.base)}
-					/>{/if}
-				{p.label}
-			</a>{/each}
-	</nav>
+				<X />
+			</Button>
+		</div>
+	{/if}
 {/snippet}
 {#if !session.connected}
-	<main class="grid min-h-dvh place-items-center p-6">
+	<main class="grid min-h-dvh place-items-center bg-sidebar p-4">
 		<form
-			class="stack w-full max-w-sm"
+			class="grid w-full max-w-sm gap-5 rounded-xl bg-card p-6 shadow-sm ring-1 ring-foreground/10 sm:p-8"
 			onsubmit={(e) => {
 				e.preventDefault();
 				login();
 			}}
 		>
-			{@render brand()}
-			<h1 class="mt-5">Connect to CPA</h1>
-			<label>Server<Input required bind:value={base} autocomplete="url" /></label>
-			<label>
-				Management key<span class="line flex-nowrap">
+			<div class="grid gap-3">
+				<SquareTerminal class="size-7 text-primary" />
+				<h1>Connect to CPA</h1>
+			</div>
+			<label class="field">
+				<span>Server</span>
+				<Input required bind:value={base} autocomplete="url" />
+			</label>
+			<label class="field">
+				<span>Management key</span>
+				<span class="flex gap-2">
 					<Input
 						required
 						type={reveal ? 'text' : 'password'}
 						bind:value={key}
 						autocomplete="current-password"
-					/><Button
+					/>
+					<Button
 						variant="outline"
+						size="icon"
 						aria-label={reveal ? 'Hide key' : 'Show key'}
 						onclick={() => (reveal = !reveal)}
 					>
@@ -243,55 +210,107 @@
 					</Button>
 				</span>
 			</label>
-			<label class="line">
-				<input type="checkbox" bind:checked={remember} />Remember key on this device
+			<label class="flex items-center gap-2 text-sm">
+				<Checkbox bind:checked={remember} />Remember key on this device
 			</label>
-			{@render error()}<Button type="submit" size="lg" disabled={session.busy}>
+			{#if session.error}
+				<p role="alert" class="text-sm text-destructive">{session.error}</p>
+			{/if}
+			<Button type="submit" size="lg" disabled={session.busy}>
 				{session.busy ? 'Connecting…' : 'Connect'}
 			</Button>
 		</form>
 	</main>
 {:else}
-	<dialog bind:this={drawer} class="drawer" aria-label="Navigation">
-		{#if mobile}{@render nav()}{/if}
-	</dialog>
-	<div class={['shell', { collapsed: collapsed || mobile }]}>
-		{#if !mobile && !collapsed}<aside>{@render nav()}</aside>{/if}
-		<div class="min-w-0">
-			<header class="line">
-				<Button variant="ghost" aria-label="Toggle navigation" onclick={toggle}>
-					<PanelLeft />
-				</Button>
-				<button class="line search" onclick={search}>
-					<Search size={16} />Search <kbd>⌘ K</kbd>
-				</button>
-				<a class="muted hidden truncate lg:block" href="#/system">
-					{session.base.replace(/^https?:\/\//, '')} · {session.version}
-				</a>
-				<select aria-label="Theme" bind:value={theme}>
-					{#each ['Automatic', 'White', 'Light', 'Dark'] as mode (mode)}<option>
-							{mode}
-						</option>{/each}
-				</select>
-				<Button variant="ghost" aria-label="Refresh all" onclick={refresh}><RefreshCw /></Button>
+	<Sidebar.Provider bind:open onOpenChange={(v) => localStorage.setItem('collapsed', String(!v))}>
+		<Nav active={current.item.path} {resources} {resource} />
+		<Sidebar.Inset class="min-w-0">
+			<header
+				class="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur sm:px-6"
+			>
+				<Sidebar.Trigger aria-label="Toggle navigation" />
 				<Button
-					variant="ghost"
-					aria-label="Log out"
+					variant="outline"
+					class="w-9 justify-start gap-2 px-2.5 font-normal text-muted-foreground sm:w-64"
+					aria-label="Search pages and settings"
 					onclick={() => {
-						if (canLeave()) logout();
+						query = '';
+						palette = true;
 					}}
 				>
-					<LogOut />
+					<Search />
+					<span class="hidden sm:inline">Search</span>
+					<kbd
+						class="ml-auto hidden rounded border bg-muted px-1.5 font-sans text-[11px] sm:inline"
+					>
+						Ctrl K
+					</kbd>
 				</Button>
+				<a
+					href="#/system"
+					data-slot="link"
+					class="ml-auto hidden truncate text-sm text-muted-foreground hover:text-foreground lg:block"
+				>
+					{session.base.replace(/^https?:\/\//, '')} · {session.version}
+				</a>
+				<div class="ml-auto flex items-center gap-1 lg:ml-2">
+					<DropdownMenu.Root bind:open={themeMenu}>
+						<DropdownMenu.Trigger>
+							{#snippet child({ props })}
+								<Button variant="ghost" size="icon" aria-label="Theme" {...props}>
+									{#if resolved === 'Dark'}<Moon />{:else}<Sun />{/if}
+								</Button>
+							{/snippet}
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="end" class="w-40">
+							<DropdownMenu.RadioGroup bind:value={theme}>
+								{#each themes as option (option.value)}
+									<DropdownMenu.RadioItem value={option.value}>
+										{option.label}
+									</DropdownMenu.RadioItem>
+								{/each}
+							</DropdownMenu.RadioGroup>
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
+					<Tooltip.Root>
+						<Tooltip.Trigger onclick={refresh}>
+							{#snippet child({ props })}
+								<Button variant="ghost" size="icon" aria-label="Reload data" {...props}>
+									<RefreshCw />
+								</Button>
+							{/snippet}
+						</Tooltip.Trigger>
+						<Tooltip.Content>Reload data</Tooltip.Content>
+					</Tooltip.Root>
+					<Tooltip.Root>
+						<Tooltip.Trigger
+							onclick={() => {
+								if (canLeave()) logout();
+							}}
+						>
+							{#snippet child({ props })}
+								<Button variant="ghost" size="icon" aria-label="Log out" {...props}>
+									<LogOut />
+								</Button>
+							{/snippet}
+						</Tooltip.Trigger>
+						<Tooltip.Content>Log out</Tooltip.Content>
+					</Tooltip.Root>
+				</div>
 			</header>
-			<main class="content">
-				<h1>{title}</h1>
+			<main class="mx-auto w-full max-w-6xl px-4 pt-6 pb-16 sm:px-8 sm:pt-8">
+				<div class="mb-6 flex min-h-9 flex-wrap items-center justify-between gap-3">
+					<h1>{title}</h1>
+					{#if header.actions}<div class="flex flex-wrap items-center gap-2">
+							{@render header.actions()}
+						</div>{/if}
+				</div>
 				{@render error()}
 				{#key current.path + session.refresh}
 					{#if resource}<iframe
 							title={resource.label}
 							src={resolvePluginAssetURL(resource.menu.path, session.base)}
-							class="h-[75vh] w-full"
+							class="h-[75vh] w-full rounded-xl border bg-card"
 						></iframe>
 					{:else if current.path === '/config'}<Settings
 							{current}
@@ -312,139 +331,66 @@
 						/>{:else}<Usage />{/if}
 				{/key}
 			</main>
-		</div>
-	</div>
-	<dialog bind:this={palette} aria-label="Search pages and settings">
-		<div class="line mb-3">
-			<Input
-				ref={searchInput}
-				type="search"
-				aria-label="Search pages and settings"
-				placeholder="Search pages and settings"
-				bind:value={query}
-				oninput={() => (active = 0)}
-			/><Button variant="ghost" aria-label="Close search" onclick={() => palette?.close()}>
-				<X />
-			</Button>
-		</div>
-		<div class="max-h-[55vh] overflow-auto">
-			{#each results as result, i (i)}<button
-					id={'hit' + i}
-					class={['hit between', { active: active === i }]}
-					onclick={() => choose(i)}
-				>
-					<span>{result.label}</span><small>{result.context}</small>
-				</button>{:else}<p>No matches</p>{/each}
-		</div>
-	</dialog>
+		</Sidebar.Inset>
+	</Sidebar.Provider>
+	<Command.Dialog
+		bind:open={palette}
+		shouldFilter={false}
+		title="Search pages and settings"
+		description="Go to a page or setting"
+		class="sm:max-w-xl"
+	>
+		<Command.Input
+			aria-label="Search pages and settings"
+			placeholder="Search pages and settings"
+			bind:value={query}
+		/>
+		<Command.List class="max-h-[min(55vh,420px)]">
+			<Command.Empty>No matches</Command.Empty>
+			{#each results as result, i (i)}
+				<Command.Item value={String(i)} onSelect={() => choose(i)}>
+					<span class="min-w-0 flex-1 truncate">{result.label}</span>
+					<span class="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
+						{result.context}
+					</span>
+				</Command.Item>
+			{/each}
+		</Command.List>
+	</Command.Dialog>
 {/if}
-{#if session.notice}<div class="toast" role="status">{session.notice}</div>{/if}
-
-<style>
-	.shell {
-		display: grid;
-		grid-template-columns: 230px minmax(0, 1fr);
-	}
-	.collapsed {
-		grid-template-columns: 1fr;
-	}
-	aside,
-	.drawer {
-		background: var(--secondary);
-		border-right: 1px solid var(--border);
-		height: 100dvh;
-		overflow: auto;
-		position: sticky;
-		top: 0;
-	}
-	.drawer {
-		margin: 0;
-		position: fixed;
-		max-height: 100dvh;
-		border-radius: 0;
-		padding: 0;
-		width: 280px;
-	}
-	nav {
-		padding: 18px 14px 32px;
-	}
-	nav h2 {
-		color: var(--muted-foreground);
-		font-size: 12px;
-		padding: 20px 10px 5px;
-	}
-	nav a,
-	.hit {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 6px 10px;
-		min-height: 32px;
-		color: var(--foreground);
-		border-radius: 7px;
-		width: 100%;
-		text-align: left;
-	}
-	nav a:hover,
-	.hit:hover {
-		background: var(--muted);
-	}
-	nav a[aria-current],
-	.active {
-		color: var(--primary);
-		background: var(--selected);
-		font-weight: 600;
-	}
-	header {
-		height: 60px;
-		border-bottom: 1px solid var(--border);
-		padding: 0 24px;
-		flex-wrap: nowrap !important;
-		background: var(--background);
-		position: sticky;
-		top: 0;
-		z-index: 5;
-	}
-	.search {
-		width: min(27vw, 310px);
-		margin-right: auto;
-		justify-content: start;
-		padding: 5px 10px;
-		color: var(--muted-foreground);
-	}
-	kbd {
-		margin-left: auto;
-		font-size: 12px;
-	}
-	.content {
-		max-width: 1120px;
-		padding: 36px clamp(20px, 5vw, 76px) 90px;
-		margin: auto;
-	}
-	.content h1 {
-		margin-bottom: 28px;
-	}
-	@media (max-width: 650px) {
-		header {
-			gap: 4px;
-			padding: 0 8px;
+<AlertDialog.Root
+	open={!!question.current}
+	onOpenChange={(v) => {
+		if (!v) {
+			question.current?.answer(false);
+			question.current = undefined;
 		}
-		header select {
-			width: 88px;
-		}
-		kbd {
-			display: none;
-		}
-		.search {
-			width: auto;
-			border: none;
-			padding: 4px;
-		}
-		.content {
-			padding: 22px 16px 70px;
-		}
-		nav a {
-			min-height: 40px;
-		}
-	}
-</style>
+	}}
+>
+	<AlertDialog.Content>
+		<AlertDialog.Header>
+			<AlertDialog.Title>{question.current?.title}</AlertDialog.Title>
+			{#if question.current?.body}<AlertDialog.Description>
+					{question.current.body}
+				</AlertDialog.Description>{/if}
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Action
+				variant={question.current?.destructive ? 'destructive' : 'default'}
+				onclick={() => {
+					question.current?.answer(true);
+					question.current = undefined;
+				}}
+			>
+				{question.current?.action}
+			</AlertDialog.Action>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
+<!-- Desktop toasts sit above the sticky save bar so they never cover its buttons. -->
+<Toaster
+	theme={resolved === 'Dark' ? 'dark' : 'light'}
+	position={phone.current ? 'top-center' : 'bottom-right'}
+	offset={{ bottom: 76, right: 24 }}
+/>

@@ -27,6 +27,17 @@
 	import { providerSchema, human } from './schema';
 	import Field from './Field.svelte';
 	import { Button } from './components/ui/button';
+	import { Input } from './components/ui/input';
+	import { Switch } from './components/ui/switch';
+	import { Checkbox } from './components/ui/checkbox';
+	import { Badge } from './components/ui/badge';
+	import * as DropdownMenu from './components/ui/dropdown-menu';
+	import * as ToggleGroup from './components/ui/toggle-group';
+	import { Plus, Zap, Search, List, LayoutGrid, Ellipsis } from '@lucide/svelte';
+	import Choice from './Choice.svelte';
+	import Editor from './Editor.svelte';
+	import ProviderBadge from './ProviderBadge.svelte';
+	import { pageActions, ask } from './ui.svelte';
 	let { quick }: { quick: boolean } = $props();
 	const families: ProviderFamily[] = [...ROUTING_KEY_FAMILIES, compat];
 	const presets = PROVIDER_BRAND_ORDER.filter(isMultiProtocolSponsorBrand).map(
@@ -69,6 +80,7 @@
 	$effect(() => {
 		session.dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(original);
 	});
+	pageActions(actions);
 	function open(kind: ProviderFamily, group: Group = { keys: [{}] }, existing = false) {
 		family = kind;
 		original = existing ? group : undefined;
@@ -211,212 +223,325 @@
 	}
 </script>
 
-{#if draft}
-	<form
-		class="stack"
-		onsubmit={(e) => {
-			e.preventDefault();
-			void run(save, 'Provider saved');
-		}}
-	>
+{#snippet actions()}
+	{#if !quick}
+		<Button variant="outline" href="#/quick-start"><Zap />Quick start</Button>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button {...props}><Plus />Add provider</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end" class="w-56">
+				{#each families as kind (kind)}<DropdownMenu.Item onclick={() => open(kind)}>
+						{human(kind)}
+					</DropdownMenu.Item>{/each}
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	{:else}<Button variant="outline" href="#/ai-providers">All providers</Button>{/if}
+{/snippet}
+
+<Editor
+	open={!!draft}
+	title={bundle.length > 1 ? preset.displayName : human(family)}
+	onclose={() => {
+		if (canLeave()) {
+			draft = undefined;
+			bundle = [];
+		}
+	}}
+	onsubmit={() => run(save, 'Provider saved')}
+>
+	{#if draft}
 		{#if bundle.length > 1}
-			<div class="line">
-				{#each bundle as entry (entry.kind)}
-					<button
-						type="button"
-						aria-pressed={entry.kind === family}
-						onclick={() => open(entry.kind, entry.group)}
-					>
+			<ToggleGroup.Root
+				type="single"
+				variant="outline"
+				aria-label="Protocol"
+				value={family}
+				onValueChange={(v) => {
+					const entry = bundle.find((b) => b.kind === v);
+					if (entry) open(entry.kind, entry.group);
+				}}
+			>
+				{#each bundle as entry (entry.kind)}<ToggleGroup.Item value={entry.kind}>
 						{human(entry.kind)}
-					</button>
-				{/each}
-			</div>
-		{:else}<h2>{human(family)}</h2>{/if}
+					</ToggleGroup.Item>{/each}
+			</ToggleGroup.Root>
+		{/if}
 		<Field
+			bare
 			label="Provider group"
 			schema={providerSchema(family)}
 			value={draft}
 			change={updateDraft}
 		/>
-		<h2>Connection</h2>
-		<select aria-label="Test key" bind:value={member}>
-			{#each entries(draft).keys() as i (i)}<option value={i}>Key {i + 1}</option>{/each}
-		</select>
-		{#if family !== compat}{#each entries(draft) as k, i (i)}<label class="line">
-					<input
-						type="checkbox"
-						checked={!isNativeKeyDisabled(draft, k)}
-						onchange={(e) => {
+		<section class="grid gap-3 rounded-lg border p-3">
+			<h3>Test connection</h3>
+			{#if family !== compat}<div class="flex flex-wrap gap-x-5 gap-y-2">
+					{#each entries(draft) as k, i (i)}<label class="flex items-center gap-2 text-sm">
+							<Switch
+								size="sm"
+								checked={!isNativeKeyDisabled(draft, k)}
+								onCheckedChange={(v) => {
+									if (draft)
+										updateDraft(
+											applyNativeDisabled(draft, {
+												keys: entries(draft).map((_, j) => (i === j ? !v : undefined))
+											})
+										);
+								}}
+							/>Key {i + 1} enabled
+						</label>{/each}
+				</div>{/if}
+			<div class="flex flex-wrap gap-2">
+				<Choice
+					label="Key to test"
+					value={String(member)}
+					options={[...entries(draft).keys()].map((i) => ({
+						value: String(i),
+						label: 'Key ' + (i + 1)
+					}))}
+					onchange={(v) => (member = Number(v))}
+				/>
+				<Input
+					class="min-w-40 flex-1 font-mono"
+					aria-label="Test model"
+					placeholder="Model to test"
+					bind:value={test}
+				/>
+				<Button
+					variant="outline"
+					disabled={!test.trim()}
+					onclick={() =>
+						run(async () => {
+							if (draft) await transport(family, draft, member).test(test);
+						}, 'Connection works')}
+				>
+					Test
+				</Button>
+				<Button
+					variant="outline"
+					onclick={() =>
+						run(async () => {
 							if (draft)
-								updateDraft(
-									applyNativeDisabled(draft, {
-										keys: entries(draft).map((_, j) =>
-											i === j ? !e.currentTarget.checked : undefined
-										)
-									})
-								);
-						}}
-					/>Enable key {i + 1}
-				</label>{/each}{/if}
-		<div class="line">
-			<button
-				type="button"
-				onclick={() =>
-					run(async () => {
-						if (draft)
-							models = (await transport(family, draft, member).models()).map((m) => m.name);
-					})}
-			>
-				Fetch models
-			</button><input
-				class="flex-1"
-				aria-label="Test model"
-				placeholder="Test model"
-				bind:value={test}
-			/><button
-				type="button"
-				onclick={() =>
-					run(async () => {
-						if (draft) await transport(family, draft, member).test(test);
-					}, 'Connection successful')}
-			>
-				Test
-			</button>
-		</div>
-		<div class="line">
-			{#each models as m (m)}<button type="button" onclick={() => addModel(m)}>+ {m}</button>{/each}
-		</div>
-		<div class="line actions">
-			<Button type="submit" disabled={busy}>
-				{bundle.length > 1 ? 'Save ' + bundle.length + ' protocols' : 'Save provider'}
-			</Button><button
-				type="button"
-				onclick={() => {
-					if (canLeave()) {
-						draft = undefined;
-						bundle = [];
-					}
-				}}
-			>
-				Cancel
-			</button>
-		</div>
-	</form>
-{:else if quick}
-	<div class="stack max-w-xl">
-		<label>
-			Provider<select
+								models = (await transport(family, draft, member).models()).map((m) => m.name);
+						})}
+				>
+					Fetch models
+				</Button>
+			</div>
+			{#if models.length}<div class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+					{#each models as m (m)}<Button
+							variant="secondary"
+							size="xs"
+							class="font-mono"
+							onclick={() => addModel(m)}
+						>
+							<Plus />{m}
+						</Button>{/each}
+				</div>{/if}
+		</section>
+	{/if}
+	{#snippet footer()}
+		<Button type="submit" disabled={busy}>
+			{bundle.length > 1 ? 'Save ' + bundle.length + ' protocols' : 'Save provider'}
+		</Button>
+		<Button
+			variant="outline"
+			onclick={() => {
+				if (canLeave()) {
+					draft = undefined;
+					bundle = [];
+				}
+			}}
+		>
+			Cancel
+		</Button>
+	{/snippet}
+</Editor>
+
+{#if quick}
+	<div class="grid max-w-xl gap-5 rounded-xl bg-card p-5 ring-1 ring-foreground/10">
+		<div class="field">
+			<label for="preset">Provider</label>
+			<Choice
+				id="preset"
+				class="w-full"
 				value={preset.brand}
-				onchange={(e) => {
-					preset = presets[e.currentTarget.selectedIndex];
+				options={presets.map((p) => ({ value: p.brand, label: p.displayName }))}
+				onchange={(v) => {
+					preset = presets.find((p) => p.brand === v) ?? preset;
 					url = preset.baseUrlOptions[0].baseUrl;
 					secret = '';
 					usage = null;
 					protocols = [preset.defaultProtocol];
 				}}
-			>
-				{#each presets as p (p.brand)}<option value={p.brand}>{p.displayName}</option>{/each}
-			</select>
-		</label>
-		<label>
-			Endpoint<select bind:value={url}>
-				{#each preset.baseUrlOptions as option (option.id)}<option value={option.baseUrl}>
-						{option.baseUrl}
-					</option>{/each}
-			</select>
-		</label>
-		<fieldset>
-			<legend>Protocols</legend>
-			<div class="line">
-				{#each preset.protocols as p (p)}<label class="line">
-						<input type="checkbox" value={p} bind:group={protocols} />{human(p)}
+			/>
+		</div>
+		<div class="field">
+			<label for="endpoint">Endpoint</label>
+			<Choice
+				id="endpoint"
+				class="w-full"
+				bind:value={url}
+				options={preset.baseUrlOptions.map((o) => o.baseUrl)}
+			/>
+		</div>
+		<fieldset class="grid gap-2">
+			<legend class="mb-2 text-sm font-medium">Protocols</legend>
+			<div class="flex flex-wrap gap-x-5 gap-y-2">
+				{#each preset.protocols as p (p)}<label class="flex items-center gap-2 text-sm">
+						<Checkbox
+							checked={protocols.includes(p)}
+							onCheckedChange={(v) =>
+								(protocols = v ? [...protocols, p] : protocols.filter((x) => x !== p))}
+						/>{human(p)}
 					</label>{/each}
 			</div>
 		</fieldset>
-		<label>API key<input type="password" bind:value={secret} /></label>
-		<div class="line">
+		<label class="field">
+			<span>API key</span><Input type="password" bind:value={secret} autocomplete="off" />
+		</label>
+		{#if usage}<p class="text-sm">
+				<span class="font-medium">{usage.used}</span> used ·
+				<span class="font-medium">{usage.remaining} {usage.unit}</span> left
+			</p>{/if}
+		<div class="flex flex-wrap items-center gap-2">
 			<Button disabled={!secret.trim() || !protocols.length} onclick={presetDraft}>
 				Set up {preset.displayName}
-			</Button>{#if preset.supportsUsageCheck}<button
+			</Button>
+			{#if preset.supportsUsageCheck}<Button
+					variant="outline"
 					disabled={!secret}
 					onclick={() => run(checkUsage)}
 				>
-					Check usage
-				</button>{/if}
-			{#if preset.dashboardUrl}<a href={preset.dashboardUrl}>
-					Dashboard ↗
-				</a>{/if}{#if preset.affiliateUrl}<a href={preset.affiliateUrl}>Get a key ↗</a>{/if}
+					Check balance
+				</Button>{/if}
+			<span class="ml-auto flex gap-3 text-sm">
+				{#if preset.dashboardUrl}<a href={preset.dashboardUrl} target="_blank" rel="noreferrer">
+						Dashboard
+					</a>{/if}
+				{#if preset.affiliateUrl}<a href={preset.affiliateUrl} target="_blank" rel="noreferrer">
+						Get a key
+					</a>{/if}
+			</span>
 		</div>
-		{#if usage}<p>{usage.used} used · {usage.remaining} {usage.unit} remaining</p>{/if}
-		<a href="#/ai-providers">Manage providers</a>
 	</div>
 {:else}
-	<div class="stack">
-		<div class="line">
-			<input
-				class="min-w-36 flex-1"
-				type="search"
-				aria-label="Search providers"
-				placeholder="Search providers"
-				bind:value={query}
-			/><select aria-label="Family" bind:value={filter}>
-				<option value="">All families</option>{#each families as kind (kind)}<option value={kind}>
-						{human(kind)}
-					</option>{/each}
-			</select><button onclick={() => (cards = !cards)}>{cards ? 'List' : 'Cards'}</button>
+	<div class="grid gap-4">
+		<div class="toolbar">
+			<div class="relative min-w-48 flex-1">
+				<Search class="absolute top-2 left-2.5 size-4 text-muted-foreground" />
+				<Input
+					class="pl-8"
+					type="search"
+					aria-label="Search providers"
+					placeholder="Search providers"
+					bind:value={query}
+				/>
+			</div>
+			<Choice
+				label="Family"
+				bind:value={filter}
+				options={[
+					{ value: '', label: 'All families' },
+					...families.map((kind) => ({ value: kind, label: human(kind) }))
+				]}
+			/>
+			<ToggleGroup.Root
+				type="single"
+				variant="outline"
+				aria-label="Layout"
+				bind:value={() => (cards ? 'cards' : 'list'), (v) => v && (cards = v === 'cards')}
+			>
+				<ToggleGroup.Item value="list" aria-label="List"><List /></ToggleGroup.Item>
+				<ToggleGroup.Item value="cards" aria-label="Cards"><LayoutGrid /></ToggleGroup.Item>
+			</ToggleGroup.Root>
 		</div>
-		<div class="line">
-			<select aria-label="New provider family" bind:value={family}>
-				{#each families as kind (kind)}<option value={kind}>{human(kind)}</option>{/each}
-			</select><Button onclick={() => open(family)}>Add provider</Button><a href="#/quick-start">
-				Quick start
-			</a>
-		</div>
-		<div class={cards ? 'cards' : ''}>
-			{#each groups as { group, kind, i } (kind + i)}
-				<div class="row between">
-					<div>
-						<h3>{String(group.name || human(kind))}</h3>
-						<span class="muted">
-							{kind} · {entries(group).length}
-							{entries(group).length === 1 ? 'key' : 'keys'} · {String(
-								group['base-url'] || 'Default endpoint'
-							)}
-						</span>
+		{#snippet item(kind: ProviderFamily, group: Group)}
+			{const off = $derived(disabled(kind, group))}
+			<div class={['flex items-center gap-3', cards ? 'flex-wrap' : '']}>
+				<div class="grid min-w-0 flex-1 gap-1">
+					<div class="flex min-w-0 items-center gap-2">
+						<ProviderBadge provider={kind === compat ? 'openai' : kind} />
+						<h3 class="truncate">{String(group.name || human(kind))}</h3>
+						{#if off}<Badge variant="secondary">Disabled</Badge>{/if}
 					</div>
-					<div class="line">
-						<button onclick={() => open(kind, group, true)}>Edit</button><button
-							onclick={() => open(kind, group)}
-						>
-							Duplicate
-						</button>
-						<button
-							disabled={busy}
-							onclick={() =>
-								run(() =>
-									commit(
-										kind,
-										group,
-										kind === compat
-											? { ...group, disabled: !group.disabled }
-											: applyNativeDisabled(group, { all: !disabled(kind, group) })
-									)
-								)}
-						>
-							{disabled(kind, group) ? 'Enable' : 'Disable'}
-						</button>
-						<Button
+					<span class="truncate text-xs text-muted-foreground">
+						{entries(group).length === 1 ? '1 key' : entries(group).length + ' keys'} · {String(
+							group['base-url'] || 'Default endpoint'
+						)}
+					</span>
+				</div>
+				<Switch
+					size="sm"
+					aria-label={'Enable ' + String(group.name || human(kind))}
+					checked={!off}
+					disabled={busy}
+					onCheckedChange={() =>
+						run(() =>
+							commit(
+								kind,
+								group,
+								kind === compat
+									? { ...group, disabled: !group.disabled }
+									: applyNativeDisabled(group, { all: !off })
+							)
+						)}
+				/>
+				<Button variant="outline" size="sm" onclick={() => open(kind, group, true)}>Edit</Button>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button variant="ghost" size="icon-sm" aria-label="More provider actions" {...props}>
+								<Ellipsis />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end">
+						<DropdownMenu.Item onclick={() => open(kind, group)}>Duplicate</DropdownMenu.Item>
+						<DropdownMenu.Item
 							variant="destructive"
 							disabled={busy}
-							onclick={() => {
-								if (confirm('Delete this provider group and its keys?'))
+							onclick={async () => {
+								if (
+									await ask({
+										title: 'Delete ' + String(group.name || human(kind)) + '?',
+										body: 'The group and its keys are removed from the configuration.',
+										action: 'Delete provider'
+									})
+								)
 									void run(() => commit(kind, group));
 							}}
 						>
 							Delete
-						</Button>
-					</div>
-				</div>
-			{:else}<p>No matching providers</p>{/each}
-		</div>
-	</div>{/if}
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</div>
+		{/snippet}
+		{#if !groups.length}
+			<div class="grid place-items-center gap-3 rounded-xl border border-dashed py-12">
+				<p class="text-muted-foreground">
+					{query || filter ? 'No providers match' : 'No providers yet'}
+				</p>
+				<Button href="#/quick-start"><Zap />Quick start</Button>
+			</div>
+		{:else if cards}
+			<div class="cards">
+				{#each groups as { group, kind, i } (kind + i)}<div
+						class="rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+					>
+						{@render item(kind, group)}
+					</div>{/each}
+			</div>
+		{:else}
+			<div class="rows rounded-xl bg-card ring-1 ring-foreground/10">
+				{#each groups as { group, kind, i } (kind + i)}<div class="px-4 py-3">
+						{@render item(kind, group)}
+					</div>{/each}
+			</div>
+		{/if}
+	</div>
+{/if}

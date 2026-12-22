@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { session, run } from './session.svelte';
-	import { quotaProvider, type Quota } from './quota';
+	import { quota, quotaProvider, readQuotas } from './quota.svelte';
+	import { pageActions } from './ui.svelte';
 	import { getQuotaCacheKey as id } from '@/utils/quota/identity';
 	import {
 		buildTimelineLanes,
@@ -10,17 +11,26 @@
 		timelineCells,
 		type TimelineMode
 	} from '@/features/quota/quotaTimelineModel';
-	import type { AuthFileItem } from '@/types';
-	import QuotaCard from './QuotaCard.svelte';
+	import AccountCard from './AccountCard.svelte';
+	import ProviderBadge from './ProviderBadge.svelte';
+	import Choice from './Choice.svelte';
 	import { Button } from './components/ui/button';
-	import { guardConfigConnection } from '@/services/api/configValue';
-	let reports = $state<Record<string, Quota>>({}),
-		loading = $state<Record<string, boolean>>({}),
-		query = $state(''),
+	import { Input } from './components/ui/input';
+	import * as ToggleGroup from './components/ui/toggle-group';
+	import {
+		RefreshCw,
+		Search,
+		ChevronLeft,
+		ChevronRight,
+		LayoutGrid,
+		CalendarDays,
+		LogIn
+	} from '@lucide/svelte';
+	let query = $state(''),
 		sort = $state('Provider'),
 		mode = $state<TimelineMode>('weekly'),
 		offset = $state(0),
-		calendar = $state(false);
+		view = $state('cards');
 	const files = $derived(
 		session.files
 			.filter(
@@ -34,6 +44,7 @@
 					: String(a.type).localeCompare(String(b.type))
 			)
 	);
+	const busy = $derived(files.some((f) => quota.loading[id(f)]));
 	const span = $derived(timelineSpan(mode, offset, Date.now()));
 	const lanes = $derived(
 		files.flatMap((f) =>
@@ -41,108 +52,132 @@
 				name: id(f),
 				displayName: f.email || f.name,
 				provider: quotaProvider(f)!.type,
-				quota: reports[id(f)],
+				quota: quota.reports[id(f)],
 				maxPeriodHours: mode === 'session' ? 5 : span.days * 24
 			})
 		)
 	);
-	async function read(f: AuthFileItem) {
-		const key = id(f);
-		if (loading[key]) return;
-		loading[key] = true;
-		try {
-			reports[key] = await quotaProvider(f)!.read(f);
-		} finally {
-			loading[key] = false;
-		}
-	}
-	async function all() {
-		const check = guardConfigConnection(),
-			list = files.slice();
-		while (list.length) {
-			check();
-			await Promise.all(list.splice(0, 4).map(read));
-		}
-	}
 	$effect(() => {
-		if (session.files.length)
-			untrack(() => {
-				void run(all);
-			});
+		if (session.files.length) untrack(() => void run(() => readQuotas(files)));
 	});
+	pageActions(actions);
 </script>
 
-<div class="stack">
-	<div class="line">
-		<input
-			class="min-w-44 flex-1"
-			type="search"
-			aria-label="Search accounts"
-			placeholder="Search accounts"
-			bind:value={query}
-		/><select aria-label="Sort" bind:value={sort}>
-			<option>Provider</option><option>Name</option>
-		</select><button onclick={() => (calendar = !calendar)}>
-			{calendar ? 'Quota cards' : 'Calendar'}
-		</button><Button onclick={() => run(all)}>Refresh all</Button>
-	</div>
-	{#if calendar}
-		<div class="line">
-			<select aria-label="Window" bind:value={mode} onchange={() => (offset = 0)}>
-				<option value="weekly">Weekly</option><option value="session">Session</option>
-			</select><button onclick={() => offset--}>Previous</button><button
-				onclick={() => (offset = 0)}
-			>
-				Today
-			</button><button onclick={() => offset++}>Next</button>
+{#snippet actions()}
+	<Button disabled={busy} onclick={() => run(() => readQuotas(files))}>
+		<RefreshCw class={busy ? 'animate-spin' : ''} />Refresh all
+	</Button>
+{/snippet}
+
+<div class="grid gap-4">
+	<div class="toolbar">
+		<div class="relative min-w-48 flex-1">
+			<Search class="absolute top-2 left-2.5 size-4 text-muted-foreground" />
+			<Input
+				class="pl-8"
+				type="search"
+				aria-label="Search accounts"
+				placeholder="Search accounts"
+				bind:value={query}
+			/>
 		</div>
-		<h2>
-			{new Date(span.startMs).toLocaleDateString()} – {new Date(
-				span.endMs - 1
-			).toLocaleDateString()}
-		</h2>
-		<div class="scroll">
-			<div class="min-w-[670px]">
-				<div class="flex">
-					{#each timelineCells(mode, span) as cell (cell.at)}<small class="flex-1">
+		<Choice
+			label="Sort"
+			bind:value={sort}
+			options={[
+				{ value: 'Provider', label: 'Sort by provider' },
+				{ value: 'Name', label: 'Sort by name' }
+			]}
+		/>
+		<ToggleGroup.Root
+			type="single"
+			variant="outline"
+			aria-label="View"
+			bind:value={() => view, (v) => v && (view = v)}
+		>
+			<ToggleGroup.Item value="cards" aria-label="Cards"><LayoutGrid /></ToggleGroup.Item>
+			<ToggleGroup.Item value="calendar" aria-label="Calendar"><CalendarDays /></ToggleGroup.Item>
+		</ToggleGroup.Root>
+	</div>
+	{#if !files.length}
+		<div class="grid place-items-center gap-3 rounded-xl border border-dashed py-14">
+			<p class="text-muted-foreground">No accounts report quota</p>
+			<Button href="#/oauth"><LogIn />Sign in to a provider</Button>
+		</div>
+	{:else if view === 'calendar'}
+		<div class="toolbar">
+			<ToggleGroup.Root
+				type="single"
+				variant="outline"
+				aria-label="Window"
+				bind:value={
+					() => mode,
+					(v) => {
+						if (v) {
+							mode = v as TimelineMode;
+							offset = 0;
+						}
+					}
+				}
+			>
+				<ToggleGroup.Item value="weekly">Week</ToggleGroup.Item>
+				<ToggleGroup.Item value="session">5 hours</ToggleGroup.Item>
+			</ToggleGroup.Root>
+			<span class="ml-auto font-medium">
+				{new Date(span.startMs).toLocaleDateString()} – {new Date(
+					span.endMs - 1
+				).toLocaleDateString()}
+			</span>
+			<Button variant="outline" size="icon" aria-label="Previous" onclick={() => offset--}>
+				<ChevronLeft />
+			</Button>
+			<Button variant="outline" onclick={() => (offset = 0)}>Today</Button>
+			<Button variant="outline" size="icon" aria-label="Next" onclick={() => offset++}>
+				<ChevronRight />
+			</Button>
+		</div>
+		<div class="overflow-x-auto rounded-xl bg-card ring-1 ring-foreground/10">
+			<div class="min-w-[720px]">
+				<div class="flex border-b py-2 pr-4 pl-[220px] text-xs text-muted-foreground">
+					{#each timelineCells(mode, span) as cell (cell.at)}<span class="flex-1">
 							{new Date(cell.at).toLocaleString(
 								'en',
 								mode === 'weekly' ? { weekday: 'short', day: 'numeric' } : { hour: 'numeric' }
 							)}
-						</small>{/each}
+						</span>{/each}
 				</div>
-				{#each lanes as lane, i (i)}<div class="row">
-						{lane.displayName} · {lane.provider}
-						<div class="relative h-6">
-							{#each projectLane(lane, span.startMs, span.endMs, Date.now(), mode) as w (w.startMs)}<div
-									class={[
-										'absolute h-full rounded border border-background',
-										w.state === 'live' ? 'bg-primary text-primary-foreground' : 'bg-muted'
-									]}
-									style:left={w.leftPercent + '%'}
-									style:width={w.widthPercent + '%'}
-									title={new Date(w.endMs).toLocaleString()}
-								>
-									{w.remaining !== null && w.widthPercent > 10
-										? Math.round(w.remaining) + '% left'
-										: ''}
-								</div>{:else}<small>No window reported</small>{/each}
-						</div>
-					</div>{/each}
+				<div class="rows">
+					{#each lanes as lane, i (i)}<div class="flex items-center gap-3 py-2 pr-4 pl-4">
+							<div class="flex w-48 shrink-0 items-center gap-2 text-sm">
+								<ProviderBadge provider={lane.provider} />
+								<span class="truncate">{lane.displayName}</span>
+							</div>
+							<div class="relative h-6 flex-1 rounded bg-muted/50">
+								{#each projectLane(lane, span.startMs, span.endMs, Date.now(), mode) as w (w.startMs)}<div
+										class={[
+											'absolute flex h-full items-center overflow-hidden rounded px-1.5 text-[11px] font-medium whitespace-nowrap',
+											w.state === 'live'
+												? 'bg-primary text-primary-foreground'
+												: 'bg-muted-foreground/25'
+										]}
+										style:left={w.leftPercent + '%'}
+										style:width={w.widthPercent + '%'}
+										title={'Resets ' + new Date(w.endMs).toLocaleString()}
+									>
+										{w.remaining !== null && w.widthPercent > 10
+											? Math.round(w.remaining) + '% left'
+											: ''}
+									</div>{:else}<span class="px-2 text-xs leading-6 text-muted-foreground">
+										No window reported
+									</span>{/each}
+							</div>
+						</div>{/each}
+				</div>
 			</div>
 		</div>
 	{:else}
 		<div class="cards">
-			{#each files as f (id(f))}<article class="row stack">
-					<div class="between">
-						<h2 class="capitalize">{f.type}</h2>
-						<button disabled={loading[id(f)]} onclick={() => run(() => read(f))}>
-							{loading[id(f)] ? 'Refreshing…' : 'Refresh'}
-						</button>
-					</div>
-					<span>{f.email || f.name}</span>
-					{#if reports[id(f)]}<QuotaCard file={f} q={reports[id(f)]} refresh={() => read(f)} />{/if}
-				</article>{:else}<a href="#/oauth">Connect an account</a>{/each}
+			{#each files as f (id(f))}<AccountCard file={f} full />{/each}
 		</div>
 	{/if}
 </div>

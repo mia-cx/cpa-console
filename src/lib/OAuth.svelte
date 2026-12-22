@@ -4,11 +4,23 @@
 	import { isSiwcCallbackValid } from '@/features/oauth/siwcBinding';
 	import { validateDevinCallback } from '@/features/oauth/devinOAuth';
 	import { resolveCallbackUrl } from '@/features/oauth/callbackUrl';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { session, run, copy, notify, loadFiles, message } from './session.svelte';
 	import type { AuthFileItem } from '@/types';
 	import { Button } from './components/ui/button';
-	let { file, siwc = false }: { file?: AuthFileItem; siwc?: boolean } = $props();
+	import { Input } from './components/ui/input';
+	import * as Dialog from './components/ui/dialog';
+	import ProviderBadge from './ProviderBadge.svelte';
+	import { Copy, ExternalLink, LoaderCircle } from '@lucide/svelte';
+	/**
+	 * Without `file`: the sign-in page. With `file`: signs that account in again (or binds SIWC)
+	 * as soon as it mounts, and calls `onclose` when the dialog closes.
+	 */
+	let {
+		file,
+		siwc = false,
+		onclose
+	}: { file?: AuthFileItem; siwc?: boolean; onclose?: () => void } = $props();
 	const builtins: Record<string, string> = {
 		codex: 'Codex',
 		anthropic: 'Claude',
@@ -40,12 +52,13 @@
 		upload = $state<FileList>(),
 		auth = $state<OAuthStartResponse>(),
 		pending = $state(false),
-		failure = $state('');
+		failure = $state(''),
+		open = $state(false);
 	let timer: ReturnType<typeof setTimeout>,
 		controller = new AbortController(),
 		cancelSession: () => Promise<unknown> = async () => {},
 		recovery: ReturnType<typeof captureCredentialRecovery> | undefined;
-	function cancel() {
+	function stop() {
 		controller.abort();
 		clearTimeout(timer);
 		auth = undefined;
@@ -54,13 +67,23 @@
 		cancelSession = async () => {};
 		void run(close);
 	}
-	onDestroy(cancel);
+	function cancel() {
+		stop();
+		failure = '';
+		open = false;
+		onclose?.();
+	}
+	onDestroy(stop);
+	onMount(() => {
+		if (file) void start(file.type || '');
+	});
 	async function start(id: string) {
-		cancel();
+		stop();
 		controller = new AbortController();
 		const { signal } = controller;
 		provider = id;
 		pending = true;
+		open = true;
 		failure = '';
 		callback = '';
 		const client = apiClient.captureConnection();
@@ -80,7 +103,7 @@
 				return;
 			}
 			cancelSession = cleanup;
-			if (!/^https?:\/\//i.test(result.url)) throw Error('Missing sign-in URL.');
+			if (!/^https?:\/\//i.test(result.url)) throw Error('The server sent no sign-in link.');
 			auth = result;
 			pending = false;
 			if (!state) return;
@@ -88,7 +111,7 @@
 			async function poll() {
 				if (signal.aborted || !state) return;
 				try {
-					if (Date.now() >= expires) throw Error('Sign-in expired.');
+					if (Date.now() >= expires) throw Error('Sign-in expired. Start again.');
 					const res = recovery
 						? await recovery.status(state, signal)
 						: await oauthApi.getAuthStatus(state, signal);
@@ -97,7 +120,9 @@
 					if (res.status === 'ok') {
 						auth = undefined;
 						cancelSession = async () => {};
+						open = false;
 						notify('Account connected');
+						onclose?.();
 						void run(loadFiles);
 						return;
 					}
@@ -117,69 +142,126 @@
 	async function submit() {
 		const url = resolveCallbackUrl(provider, callback, auth?.state);
 		if (siwc && (!url || !isSiwcCallbackValid(url, auth?.state ?? '')))
-			throw Error('Use the SIWC callback URL for this session.');
+			throw Error('Paste the SIWC callback URL from this sign-in.');
 		if (!url || (provider === 'devin' && validateDevinCallback(url, auth?.state)))
-			throw Error('Enter the callback URL.');
+			throw Error('Paste the callback URL from the browser address bar.');
 		if (recovery) await recovery.callback(url, controller.signal);
 		else await oauthApi.submitCallback(siwc ? 'codex' : provider, url, controller.signal);
 		callback = '';
 	}
 </script>
 
-<div class="stack">
-	{#if failure}<p role="alert" class="text-destructive">{failure}</p>
-		<button onclick={() => start(provider)}>Retry</button>{/if}
-	{#if auth || pending}
-		<h2>{file?.name || providers[provider]}</h2>
-		{#if auth}<div class="line">
-				<a href={auth.url} target="_blank" rel="noreferrer">Open sign-in page ↗</a><button
-					onclick={() => auth && copy(auth.url)}
-				>
-					Copy URL
-				</button>
+<Dialog.Root
+	bind:open={
+		() => open,
+		(v) => {
+			if (!v) cancel();
+		}
+	}
+>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>
+				{siwc ? 'Bind SIWC' : file ? 'Sign in again' : 'Sign in to ' + providers[provider]}
+			</Dialog.Title>
+			{#if file}<Dialog.Description>{file.email || file.name}</Dialog.Description>{/if}
+		</Dialog.Header>
+		{#if failure}
+			<p role="alert" class="text-destructive">{failure}</p>
+		{:else if pending}
+			<p class="flex items-center gap-2 text-muted-foreground">
+				<LoaderCircle class="size-4 animate-spin" />Preparing sign-in…
+			</p>
+		{:else if auth}
+			<div class="grid gap-4">
+				<div class="flex gap-2">
+					<Button href={auth.url} target="_blank" rel="noreferrer" class="flex-1">
+						Open sign-in page<ExternalLink />
+					</Button>
+					<Button variant="outline" onclick={() => auth && copy(auth.url)}>
+						<Copy />Copy link
+					</Button>
+				</div>
+				{#if auth.user_code}
+					<div class="flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-2">
+						<code class="text-base font-semibold tracking-widest">{auth.user_code}</code>
+						<Button variant="ghost" size="sm" onclick={() => copy(auth?.user_code ?? '')}>
+							<Copy />Copy code
+						</Button>
+					</div>
+				{:else}
+					<form
+						class="grid gap-2"
+						onsubmit={(e) => {
+							e.preventDefault();
+							void run(submit);
+						}}
+					>
+						<label class="field">
+							<span>Callback URL</span>
+							<Input bind:value={callback} placeholder="http://localhost/…" />
+						</label>
+						<Button type="submit" variant="secondary" disabled={!callback.trim()}>
+							Submit callback
+						</Button>
+					</form>
+				{/if}
+				<p role="status" class="flex items-center gap-2 text-muted-foreground">
+					<LoaderCircle class="size-4 animate-spin" />Waiting for sign-in…
+				</p>
 			</div>
-			{#if auth.user_code}<div class="line">
-					<code>{auth.user_code}</code><button onclick={() => copy(auth?.user_code ?? '')}>
-						Copy code
-					</button>
-				</div>{/if}
-			{#if !auth.user_code}<label>Callback URL<input bind:value={callback} /></label><Button
-					disabled={!callback.trim()}
-					onclick={() => run(submit)}
-				>
-					Submit callback
-				</Button>{/if}
-			<p role="status">Waiting for sign-in…</p>{/if}<button onclick={cancel}>Cancel</button>
-	{:else if file}<button onclick={() => start(file.type || '')}>
-			{siwc ? 'Bind SIWC' : 'Sign in again'}
-		</button>
-	{:else}
-		<label>Login proxy<input placeholder="Use server default" bind:value={proxy} /></label>
-		<div class="grid gap-x-8 sm:grid-cols-2">
-			{#each Object.entries(providers) as [id, name] (id)}<div class="between row">
-					<h3>{name}</h3>
-					<button onclick={() => start(id)}>Sign in</button>
-				</div>{/each}
-		</div>
-		<details>
-			<summary>Import Vertex credentials</summary>
-			<div class="stack">
-				<label>Location<input bind:value={location} /></label><label>
-					Service account JSON<input type="file" accept=".json" bind:files={upload} />
-				</label>
-				<Button
-					disabled={!upload?.length}
-					onclick={() =>
-						run(async () => {
-							if (upload) {
-								await vertexApi.importCredential(upload[0], location);
-								await loadFiles();
-							}
-						}, 'Credential imported')}
-				>
-					Import
-				</Button>
+		{/if}
+		<Dialog.Footer>
+			<Button variant="outline" onclick={cancel}>Cancel</Button>
+			{#if failure}<Button onclick={() => start(provider)}>Try again</Button>{/if}
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+{#if !file}
+	<div class="grid gap-8">
+		<section class="grid gap-3">
+			<div class="cards">
+				{#each Object.entries(providers) as [id, name] (id)}
+					<div
+						class="flex items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10"
+					>
+						<span class="flex min-w-0 items-center gap-2">
+							<ProviderBadge provider={id} />
+							<span class="truncate font-medium">{name}</span>
+						</span>
+						<Button variant="outline" size="sm" onclick={() => start(id)}>Sign in</Button>
+					</div>
+				{/each}
 			</div>
-		</details>
-	{/if}
-</div>
+			<label class="field max-w-md">
+				<span>Sign-in proxy</span>
+				<Input placeholder="Server default" bind:value={proxy} />
+			</label>
+		</section>
+		<section class="grid max-w-md gap-3">
+			<h2>Import Vertex credentials</h2>
+			<label class="field">
+				<span>Service account JSON</span>
+				<Input type="file" accept=".json" bind:files={upload} />
+			</label>
+			<label class="field">
+				<span>Location</span>
+				<Input bind:value={location} placeholder="us-central1" />
+			</label>
+			<Button
+				class="justify-self-start"
+				disabled={!upload?.length}
+				onclick={() =>
+					run(async () => {
+						if (upload) {
+							await vertexApi.importCredential(upload[0], location);
+							await loadFiles();
+						}
+					}, 'Credential imported')}
+			>
+				Import
+			</Button>
+		</section>
+	</div>
+{/if}

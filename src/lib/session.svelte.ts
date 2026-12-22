@@ -3,6 +3,7 @@ import { probeLegacyBackend } from '@/services/api/legacyBackendProbe';
 import { normalizeApiBase } from '@/utils/connection';
 import { obfuscatedStorage as storage } from '@/services/storage/secureStorage';
 import type { Config, AuthFileItem, PluginListEntry } from '@/types';
+import { toast } from 'svelte-sonner';
 
 export const session = $state({
 	base: '',
@@ -15,18 +16,15 @@ export const session = $state({
 	files: [] as AuthFileItem[],
 	plugins: [] as PluginListEntry[],
 	error: '',
-	notice: '',
 	dirty: false,
 	editingKey: false,
 	refresh: 0
 });
 export const stored = () => storage.getItem<{ base: string; key: string }>('cpa.login');
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-let timer: ReturnType<typeof setTimeout>;
+/** Confirm a finished action with a toast. */
 export function notify(text: string) {
-	session.notice = text;
-	clearTimeout(timer);
-	timer = setTimeout(() => (session.notice = ''), 3500);
+	toast(text);
 }
 export async function run(task: () => Promise<unknown>, success = '') {
 	const rev = apiClient.getConnectionRevision();
@@ -51,8 +49,7 @@ export function logout() {
 		version: '',
 		date: '',
 		supports: false,
-		error: '',
-		notice: ''
+		error: ''
 	});
 }
 export async function loadFiles() {

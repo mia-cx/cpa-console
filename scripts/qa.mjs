@@ -242,16 +242,30 @@ try {
 		await p.waitForTimeout(100);
 	};
 	const click = async (text) => p.getByRole('button', { name: text, exact: true }).first().click();
-	for (const [size, width, height, theme] of [
+	/** Pick an option from a shadcn select by its accessible name. */
+	const pick = async (label, option) => {
+		await p.getByRole('combobox', { name: label, exact: true }).click();
+		await p.getByRole('option', { name: option, exact: true }).click();
+	};
+	const theme = async (name) => {
+		await click('Theme');
+		await p.getByRole('menuitemradio', { name, exact: true }).click();
+		await p.keyboard.press('Escape');
+	};
+	// Every page in both themes at both widths; the routes after these passes exercise the writes.
+	for (const [size, width, height, mode] of [
 		['desktop', 1366, 960, 'Light'],
-		['phone', 390, 844, 'Dark']
+		['desktop', 1366, 960, 'Dark'],
+		['phone', 390, 844, 'Dark'],
+		['phone', 390, 844, 'Light']
 	]) {
 		await p.setViewportSize({ width, height });
-		await p.emulateMedia({ colorScheme: theme.toLowerCase(), reducedMotion: 'reduce' });
+		await p.emulateMedia({ colorScheme: mode.toLowerCase(), reducedMotion: 'reduce' });
 		await p.goto(origin + '/management.html');
-		if (size === 'phone') {
+		// After the first pass the remembered key signs in again; sign out to shoot the login.
+		if (size !== 'desktop' || mode !== 'Light') {
 			await p.locator('header').waitFor();
-			await p.getByLabel('Theme').selectOption(theme);
+			await theme('Match device');
 			await click('Log out');
 		}
 		const shot = async (name) => {
@@ -259,6 +273,22 @@ try {
 			await p.evaluate(() => window.scrollTo(0, 0));
 			const info = await p.evaluate(() => ({
 				w: document.documentElement.scrollWidth,
+				// The innermost elements past the right edge, to name the cause of horizontal scroll.
+				wide: [...document.querySelectorAll('main *')]
+					.filter(
+						(e) =>
+							e.getBoundingClientRect().right > innerWidth + 1 &&
+							![...e.children].some((c) => c.getBoundingClientRect().right > innerWidth + 1)
+					)
+					.slice(0, 3)
+					.map(
+						(e) =>
+							e.tagName +
+							' "' +
+							(e.textContent ?? '').trim().slice(0, 60) +
+							'" ends at ' +
+							Math.round(e.getBoundingClientRect().right)
+					),
 				title: document.querySelector('h1')?.innerText,
 				alerts: [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText),
 				unlabelled: [...document.querySelectorAll('input,textarea,select')]
@@ -266,8 +296,11 @@ try {
 					.map((e) => e.outerHTML.slice(0, 90))
 			}));
 			if (info.w > width || !info.title || info.alerts.length || info.unlabelled.length)
-				failures.push({ size, name, ...info });
-			await p.screenshot({ path: '.qa.local/' + size + '-' + name + '.png', fullPage: true });
+				failures.push({ size, mode, name, ...info });
+			await p.screenshot({
+				path: '.qa.local/' + size + '-' + mode.toLowerCase() + '-' + name + '.png',
+				fullPage: true
+			});
 		};
 		await p.locator('input[type=password]').waitFor();
 		await shot('login');
@@ -278,55 +311,64 @@ try {
 		await p.getByRole('checkbox').check();
 		await click('Connect');
 		await p.locator('header').waitFor();
-		await p.getByLabel('Theme').selectOption(theme);
+		await theme(mode);
 		for (const mount of ['management.html', 'dashboard', 'app']) {
 			await p.goto(origin + '/' + mount + '#/config?section=keys');
 			await p.getByText('Edit policy', { exact: true }).waitFor();
 			await p.keyboard.press('Control+k');
-			await p
-				.getByLabel('Search pages and settings', { exact: true })
-				.last()
-				.fill('routing.native-harness');
+			const search = p.getByRole('combobox', { name: 'Search pages and settings', exact: true });
+			if (mount === 'app') {
+				await search.fill('quota');
+				await shot('search');
+			}
+			await search.fill('routing.native-harness');
 			await p.keyboard.press('Enter');
-			await p.locator('#harness[open]').waitFor();
+			await p.locator('#harness[data-state=open]').waitFor();
 			if (new URL(p.url()).pathname !== '/' + mount) throw Error('Mount changed');
 		}
 		for (const [name, path] of Object.entries(routes)) {
 			await go(path);
-			if (name === 'quota') await p.locator('[data-slot=progress]').first().waitFor();
+			if (name === 'quota' || name === 'accounts')
+				await p.locator('[data-slot=progress]').first().waitFor();
 			await shot(name);
 			if (name === 'aliases') {
-				await p.getByLabel('Provider', { exact: true }).selectOption('codex');
-				await click('Graph');
-				await p.getByRole('button', { name: 'Ledger' }).waitFor();
-				assert.match(p.url(), /provider=codex&view=graph/);
+				await pick('Provider', 'codex');
+				await p.getByRole('radio', { name: 'Graph' }).click();
+				await p.waitForURL(/provider=codex&view=graph/);
 				await shot('graph');
-				await click('Ledger');
+				await p.getByRole('radio', { name: 'List' }).click();
 				await p.getByLabel('Alias', { exact: true }).fill('edited');
-				await p.getByLabel('Provider', { exact: true }).selectOption('claude');
-				await p.getByLabel('Provider', { exact: true }).selectOption('codex');
+				await pick('Provider', 'claude');
+				await pick('Provider', 'codex');
 				assert.equal(await p.getByLabel('Alias', { exact: true }).inputValue(), 'edited');
-				await click('Discard');
+				await click('Discard changes');
 			}
 			if (name === 'keys') {
 				await click('Edit policy');
-				await p.locator('[data-slot=progress]').first().waitFor();
+				await p.getByRole('dialog').locator('[data-slot=progress]').first().waitFor();
 				await shot('policy');
 				await click('Cancel');
 			}
 			if (name === 'accounts') {
-				await p.locator('summary').filter({ hasText: 'Manage account' }).first().click();
-				await click('Edit');
+				await p
+					.getByRole('button', { name: /^Manage / })
+					.first()
+					.click();
+				await p.getByRole('menuitem', { name: 'Edit settings' }).click();
 				await p.getByText('Save account').waitFor();
 				await shot('credential');
 				await click('Cancel');
+				await p.getByLabel('List', { exact: true }).click();
+				await shot('accounts-list');
+				await p.getByLabel('Cards', { exact: true }).click();
 			}
 			if (name === 'quota') {
-				await click('Calendar');
+				await p.getByLabel('Calendar', { exact: true }).click();
 				await shot('calendar');
 			}
 			if (name === 'oauth') {
 				await click('Sign in');
+				await p.getByText('Waiting for sign-in').waitFor();
 				await shot('sign-in');
 				await click('Cancel');
 			}
@@ -335,8 +377,15 @@ try {
 				await shot('provider');
 				await click('Cancel');
 			}
+			if (name === 'network') {
+				// A viewport shot at the bottom of a long page shows the sidebar spanning the screen.
+				await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+				await p.screenshot({
+					path: '.qa.local/' + size + '-' + mode.toLowerCase() + '-scrolled.png'
+				});
+			}
 			if (name === 'routing') {
-				await p.locator('summary').filter({ hasText: 'Native harness' }).click();
+				await click('Native harness');
 				await shot('harness');
 			}
 			if (name === 'plugins') {
@@ -345,24 +394,26 @@ try {
 				await click('Cancel');
 			}
 		}
-		console.log(size, 'complete');
+		console.log(size, mode, 'complete');
 	}
 	const save = async (label = 'Save changes') => {
 		await click('Review changes');
 		await click(label);
 		await p.getByRole('button', { name: label, exact: true }).waitFor({ state: 'detached' });
+		// The write flows run at phone width, where the confirmation toast covers the page header.
+		await p.locator('[data-sonner-toast]').last().waitFor({ state: 'detached', timeout: 10_000 });
 	};
 	await go(routes.quick);
-	const brand = p.getByRole('combobox', { name: 'Provider' });
-	await brand.selectOption('fennoAI');
-	assert.doesNotMatch(await p.getByLabel('Endpoint').inputValue(), /api\.tm/);
+	await pick('Provider', 'FennoAI');
+	assert.doesNotMatch(await p.getByLabel('Endpoint').innerText(), /api\.tm/);
 	await p.getByLabel('API key', { exact: true }).fill('mock');
 	await p.getByLabel('Claude', { exact: true }).check();
 	await p.getByLabel('Codex', { exact: true }).check();
 	await p.getByRole('button', { name: /Set up/ }).click();
 	await click('Save 2 protocols');
-	await p.getByRole('button', { name: /Set up/ }).waitFor();
-	const bundle = writes.at(-1);
+	await p.getByRole('dialog').waitFor({ state: 'detached' });
+	// Background quota reads from earlier pages can land after the save.
+	const bundle = writes.findLast((w) => w.path === 'config');
 	assert.equal(bundle.method, 'PATCH');
 	assert.equal(bundle.tag, '"fixture"');
 	const groups = JSON.parse(bundle.body)['api-keys'];
@@ -373,11 +424,13 @@ try {
 	await go(routes.keys);
 	await click('Edit policy');
 	await p.getByLabel('Allow Daybreak').check();
+	// Going back while the key sheet is open asks first; dismissing keeps the draft.
 	const prompt = p.waitForEvent('dialog').then((d) => d.dismiss());
-	await Promise.all([p.getByRole('link', { name: 'YAML', exact: true }).click(), prompt]);
+	await Promise.all([p.evaluate(() => history.back()), prompt]);
+	await p.waitForTimeout(200);
 	assert.ok(await p.getByLabel('Allow Daybreak').isChecked());
-	await p.getByLabel('5h cap (%)').fill('40');
-	await click('Stage key');
+	await p.getByLabel('5-hour cap').fill('40');
+	await click('Update key');
 	await save();
 	const policy = writes.at(-1);
 	assert.equal(policy.path, 'config/access/key-policies');
@@ -389,7 +442,7 @@ try {
 	await click('Edit policy');
 	await click('Rotate');
 	const rotated = await p.getByLabel('Client key', { exact: true }).inputValue();
-	await click('Stage key');
+	await click('Update key');
 	await save();
 	const patch = writes.at(-1);
 	assert.equal(patch.path, 'config');
@@ -401,12 +454,14 @@ try {
 			'key-policies': [{ ...config.access['key-policies'][0], key: rotated }]
 		}
 	});
-	await p.getByLabel('Quota poll interval').fill('120');
-	await p.getByLabel('Quota poll interval').blur();
+	const interval = p.getByLabel('Check key quota every');
+	await interval.fill('120');
+	await interval.blur();
 	await save();
 	assert.equal(writes.at(-1).path, 'config/access/quota-poll-interval');
 	assert.equal(writes.at(-1).body, '120');
-	await p.getByLabel('Quota poll interval').fill('240');
+	await interval.fill('240');
+	await interval.blur();
 	await p.getByRole('link', { name: 'YAML', exact: true }).click();
 	const source = p.getByLabel('Configuration YAML');
 	assert.match(await source.inputValue(), /quota-poll-interval: 240/);
@@ -417,8 +472,10 @@ try {
 	assert.match(writes.at(-1).body, /keep this comment/);
 	etag = '"initial"';
 	await go('/routing?edit=harness');
+	// The board loads asynchronously; edit only once its accounts are on screen.
+	await p.getByRole('group', { name: 'team0@example.com' }).waitFor();
 	await p.getByLabel('Request retries').fill('5');
-	await p.getByRole('combobox', { name: 'codex', exact: true }).selectOption('none');
+	await pick('codex', 'Blocked');
 	writes.length = 0;
 	await save('Apply changes');
 	await p.getByRole('alert').filter({ hasText: 'Native harness failed' }).waitFor();
