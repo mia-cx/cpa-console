@@ -245,3 +245,27 @@ it('uses the selected Claude member and its proxy when testing a model', async (
 		request.mockRestore();
 	}
 });
+
+it('clears removed credential fields instead of overwriting them', async () => {
+	const { credentialPatch } = await import('./credentialPatch');
+	const baseline = { disable_cooling: true, headers: { 'X-Tenant': 'old', 'X-Mode': 'test' } };
+
+	// Resetting the cooling override clears it (both spellings) so provider settings apply again.
+	expect(
+		credentialPatch(baseline, { headers: baseline.headers }, new Set(['disable_cooling']))
+	).toEqual({
+		disable_cooling: null,
+		'disable-cooling': null
+	});
+	// An explicit false stays false.
+	expect(credentialPatch(baseline, { ...baseline, disable_cooling: false })).toEqual({
+		disable_cooling: false
+	});
+	// Removed headers are sent empty, which is how CPA deletes them.
+	expect(credentialPatch(baseline, { ...baseline, headers: { 'X-Mode': 'test' } })).toEqual({
+		headers: { 'X-Mode': 'test', 'X-Tenant': '' }
+	});
+	expect(credentialPatch(baseline, { disable_cooling: true })).toEqual({
+		headers: { 'X-Tenant': '', 'X-Mode': '' }
+	});
+});

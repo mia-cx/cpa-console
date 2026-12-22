@@ -215,7 +215,8 @@
 	function addModel(model: string) {
 		if (!draft) return;
 		const existing = Array.isArray(draft.models) ? draft.models : [];
-		if (!existing.some((m) => m.name === model)) draft.models = [...existing, { name: model }];
+		if (!existing.some((m) => m.name === model))
+			updateDraft({ ...draft, models: [...existing, { name: model }] });
 		test = model;
 	}
 	function disabled(kind: ProviderFamily, g: Group) {

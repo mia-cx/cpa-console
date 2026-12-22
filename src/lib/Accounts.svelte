@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { authFilesApi as api, modelsApi, type AuthFileFieldsPatch } from '@/services/api';
+	import { authFilesApi as api, modelsApi } from '@/services/api';
 	import { guardConfigConnection } from '@/services/api/configValue';
 	import type { AuthFileItem } from '@/types';
 	import { getQuotaCacheKey as id } from '@/utils/quota/identity';
@@ -15,6 +15,7 @@
 	import Editor from './Editor.svelte';
 	import Choice from './Choice.svelte';
 	import { credentialFields } from './schema';
+	import { credentialPatch } from './credentialPatch';
 	import { Button } from './components/ui/button';
 	import { Input } from './components/ui/input';
 	import { Checkbox } from './components/ui/checkbox';
@@ -46,7 +47,9 @@
 		signin = $state<{ file: AuthFileItem; siwc: boolean }>(),
 		edit = $state<AuthFileItem>(),
 		fields = $state<Record<string, unknown>>({}),
-		baseline = $state<Record<string, unknown>>({});
+		baseline = $state<Record<string, unknown>>({}),
+		// Fields the credential file spells with hyphens (disable-cooling), cleared under both spellings.
+		hyphenated = new Set<string>();
 	const problem = (f: AuthFileItem) =>
 		!!(f.unavailable || f.recovery?.requiresSignIn || f.status === 'error');
 	const filtered = $derived(
@@ -140,8 +143,12 @@
 		const data: unknown = JSON.parse(await api.downloadText(f.name));
 		if (!isRecord(data) || typeof credentialFields !== 'object' || !('fields' in credentialFields))
 			throw Error('This credential file is not valid JSON.');
+		const keys = Object.keys(credentialFields.fields);
+		hyphenated = new Set(
+			keys.filter((k) => data[k] === undefined && data[k.replaceAll('_', '-')] !== undefined)
+		);
 		baseline = Object.fromEntries(
-			Object.keys(credentialFields.fields).flatMap((k) => {
+			keys.flatMap((k) => {
 				const value = data[k] ?? data[k.replaceAll('_', '-')] ?? f[k];
 				return value === undefined ? [] : [[k, value]];
 			})
@@ -151,26 +158,7 @@
 	}
 	async function save() {
 		if (!edit) return;
-		const changes: AuthFileFieldsPatch = Object.fromEntries(
-			[...new Set([...Object.keys(fields), ...Object.keys(baseline)])]
-				.filter((k) => JSON.stringify(fields[k]) !== JSON.stringify(baseline[k]))
-				.map((k) => [
-					k,
-					fields[k] ??
-						(['weight', 'request_retry'].includes(k)
-							? null
-							: typeof baseline[k] === 'boolean'
-								? false
-								: Array.isArray(baseline[k])
-									? []
-									: isRecord(baseline[k])
-										? {}
-										: typeof baseline[k] === 'number'
-											? 0
-											: '')
-				])
-		);
-		await api.patchFields(edit.name, changes);
+		await api.patchFields(edit.name, credentialPatch(baseline, fields, hyphenated));
 		edit = undefined;
 		session.dirty = false;
 		await loadFiles();
