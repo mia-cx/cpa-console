@@ -4,6 +4,7 @@
 		applyPolicy,
 		changeClientKey,
 		loadPolicyModels,
+		permits,
 		type PolicyDraft
 	} from '@/features/config/keyPolicies';
 	import { fetchKeyQuota, windows, type KeyPolicy } from '@/services/api/policies';
@@ -261,7 +262,15 @@
 		</div>
 		<label class="flex items-center justify-between gap-4 text-sm font-medium">
 			Allow Daybreak
-			<Switch bind:checked={draft.daybreak} />
+			<Switch
+				disabled={!permits(draft.providers, 'codex')}
+				bind:checked={
+					() => !!draft?.daybreak && permits(draft.providers, 'codex'),
+					(on) => {
+						if (draft) draft.daybreak = on;
+					}
+				}
+			/>
 		</label>
 		<fieldset class="grid gap-2">
 			<legend class="mb-2 text-sm font-medium">Providers</legend>

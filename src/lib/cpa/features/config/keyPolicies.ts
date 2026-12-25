@@ -55,12 +55,14 @@ export function applyPolicy(draft: PolicyDraft, policies: KeyPolicy[]): KeyPolic
 	if (models.length) next.models = models;
 	if (Object.keys(quota).length) next.quota = quota;
 	const unrestricted = !name && !next.providers && !next.models && !next.quota;
-	if (unrestricted && draft.daybreak) {
+	// The proxy rejects Daybreak on a key that cannot reach Codex.
+	const daybreak = draft.daybreak && permits(providers, 'codex');
+	if (unrestricted && daybreak) {
 		return policies.filter((item) => item.key !== key);
 	}
 	const previous = policies.find((item) => item.key === key);
-	if (draft.daybreak || previous?.daybreak !== undefined || unrestricted) {
-		next.daybreak = draft.daybreak;
+	if (daybreak || previous?.daybreak !== undefined || unrestricted) {
+		next.daybreak = daybreak;
 	}
 	if (!previous) return [...policies, next];
 	return policies.map((item) => (item.key === key ? next : item));

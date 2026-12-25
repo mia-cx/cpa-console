@@ -186,6 +186,12 @@ it('retains an explicit zero cap and Daybreak denial through rotation and remove
 	});
 	expect(changeClientKey(next, 'new')).toEqual([]);
 });
+
+it('drops Daybreak when an unrestricted key is limited to providers without Codex', () => {
+	const draft = policyDraft([], 'key');
+	draft.providers = ['claude'];
+	expect(applyPolicy(draft, [])).toEqual([{ key: 'key', providers: ['claude'] }]);
+});
 it('never attributes a masked collision to either key', () => {
 	const key = {
 		name: 'A',
